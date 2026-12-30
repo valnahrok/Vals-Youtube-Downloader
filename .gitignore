@@ -1,0 +1,13 @@
+/target
+/dist
+app.rc
+build-installer.ps1
+build.rs
+Cargo.lock
+Cargo.toml
+installer.iss
+*.pdb
+*.log
+.DS_Store
+Thumbs.db
+

@@ -84,3 +84,9 @@ Powered by great open-source tools:
 - [FFmpeg](https://ffmpeg.org/)
 - [Deno](https://deno.com/)
 - [GPUI](https://www.gpui.rs/) & [lofty-rs](https://github.com/Serial-ATA/lofty-rs)
+
+---
+
+<div align="center">
+  <sub>Developed with ❤️ by Valnahrok</sub>
+</div>

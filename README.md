@@ -8,6 +8,7 @@
   </p>
 
   <p>
+    <a href="https://valnahrok.github.io/Vals-Youtube-Downloader/"><img src="https://img.shields.io/badge/Website-Live-00f2fe?style=for-the-badge" alt="Website" /></a>
     <img src="https://img.shields.io/badge/100%25-Vibecoded-a855f7?style=for-the-badge" alt="100% Vibecoded" />
     <img src="https://img.shields.io/badge/Rust-2024-f97316?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
     <img src="https://img.shields.io/badge/UI-GPUI%200.3-00f2fe?style=for-the-badge" alt="GPUI" />

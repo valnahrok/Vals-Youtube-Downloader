@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Val's YouTube Downloader (VYTD) — Save YouTube Music &amp; Videos for Windows</title>
+  <meta name="description" content="Save YouTube videos and full playlists as MP3, OGG, or MP4 directly on your Windows PC — complete with album cover art, song info, 3 themes, and automatic updates. 100% vibecoded." />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-glow ambient-glow-purple" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-glow-cyan" aria-hidden="true"></div>
+
+  <!-- Sticky Indigo Glass Navbar -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="#top" class="brand">
+        <img src="assets/icon.png" alt="VYTD Logo" class="brand-icon" />
+        <span class="brand-name">Val's YouTube Downloader</span>
+        <span class="version-pill" data-version-label>v1.1.0</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#features" data-i18n="nav_features">Features</a>
+        <a href="#formats" data-i18n="nav_formats">Formats</a>
+        <a href="#themes" data-i18n="nav_themes">Themes</a>
+        <a href="#why" data-i18n="nav_why">Why VYTD?</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button id="lang-toggle" class="lang-btn" type="button" aria-label="Switch language">EN</button>
+        <a href="https://github.com/valnahrok/Vals-Youtube-Downloader" target="_blank" rel="noopener noreferrer" class="icon-btn" aria-label="GitHub Repository" title="GitHub">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+        </a>
+        <a href="https://github.com/valnahrok/Vals-Youtube-Downloader/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" data-download-link>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>
+          </svg>
+          <span data-i18n="nav_download">Download</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container hero-inner">
+        <div class="hero-badges">
+          <span class="pill pill-indigo">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2z"/></svg>
+            <span data-i18n="badge_vibecoded">100% Vibecoded</span>
+          </span>
+          <span class="pill pill-cyan">
+            <span data-i18n="badge_stack">Fast &amp; Lightweight App</span>
+          </span>
+          <span class="pill pill-subtle" data-i18n="badge_platform">Windows 10/11 • Free &amp; Ad-Free</span>
+        </div>
+
+        <h1 class="hero-title" data-i18n="hero_title">
+          YouTube Music &amp; Videos.<br />
+          <span class="text-gradient">Saved in One Click.</span>
+        </h1>
+
+        <p class="hero-subtitle" data-i18n="hero_subtitle">
+          Val's YouTube Downloader (VYTD) saves single YouTube videos and full playlists straight to your PC as music (MP3, OGG) or video (MP4) — complete with matching album cover art, song info, and zero ads.
+        </p>
+
+        <div class="hero-cta">
+          <a href="https://github.com/valnahrok/Vals-Youtube-Downloader/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg" data-download-link>
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>
+            </svg>
+            <span data-i18n="cta_download">Download for Windows</span>
+            <span class="btn-meta" data-version-meta>v1.1.0</span>
+          </a>
+          <a href="https://github.com/valnahrok/Vals-Youtube-Downloader" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-lg">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
+              <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+            </svg>
+            <span data-i18n="cta_github">View on GitHub</span>
+          </a>
+        </div>
+
+        <p class="hero-note" data-i18n="hero_note">
+          No login required • 100% ad-free &amp; private on your PC • Automatic updates included
+        </p>
+
+        <!-- Hero App Preview Frame -->
+        <div class="showcase-wrap reveal">
+          <div class="showcase-frame">
+            <img src="assets/screenshot.png" alt="Val's YouTube Downloader App Preview" class="showcase-img" />
+          </div>
+          <div class="showcase-highlights">
+            <div class="highlight-chip">
+              <span class="dot dot-cyan"></span>
+              <span data-i18n="chip_formats">MP3, OGG &amp; Full HD Video</span>
+            </div>
+            <div class="highlight-chip">
+              <span class="dot dot-purple"></span>
+              <span data-i18n="chip_cover">Album Cover &amp; Song Info Included</span>
+            </div>
+            <div class="highlight-chip">
+              <span class="dot dot-green"></span>
+              <span data-i18n="chip_updates">Free, Private &amp; Ad-Free</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Key Features Bento Grid -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow" data-i18n="feat_eyebrow">FEATURES</span>
+          <h2 class="section-title" data-i18n="feat_title">Simple, fast, and ready to go</h2>
+          <p class="section-desc" data-i18n="feat_desc">
+            Forget shady converter websites and pop-up ads — just paste a link and save your favorite songs and videos neatly to your computer.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="card reveal">
+            <div class="card-icon card-icon-cyan">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </div>
+            <h3 data-i18n="f1_title">Single Videos &amp; Full Playlists</h3>
+            <p data-i18n="f1_desc">
+              Paste any YouTube link — or click Insert Link to grab it straight from your clipboard. Works for single songs as well as entire playlists, showing live speed and progress.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-purple">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            </div>
+            <h3 data-i18n="f2_title">Multiple Downloads at Once</h3>
+            <p data-i18n="f2_desc">
+              Download up to 3 files at the same time, pause or resume whenever you want, play finished tracks right from the list, or open their folder in one click.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-cyan">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </div>
+            <h3 data-i18n="f3_title">Automatic Cover Art &amp; Song Info</h3>
+            <p data-i18n="f3_desc">
+              Automatically finds matching album artwork and fills in the song title, artist, and album — ready for your phone, car, or music player right away.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-purple">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
+            </div>
+            <h3 data-i18n="f4_title">Ready Out of the Box</h3>
+            <p data-i18n="f4_desc">
+              No complicated setup or manual downloads: on first launch, the app automatically sets up everything it needs in the background and keeps it up to date.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-green">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2z"/></svg>
+            </div>
+            <h3 data-i18n="f5_title">1-Click Updates &amp; Changelog</h3>
+            <p data-i18n="f5_desc">
+              Lets you know automatically when a new version arrives, shows what's new in plain language, updates quietly in the background, and saves past release notes in Options.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <div class="card-icon card-icon-cyan">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="3" y1="9" x2="21" y2="9"/></svg>
+            </div>
+            <h3 data-i18n="f6_title">3 Themes &amp; English / German</h3>
+            <p data-i18n="f6_desc">
+              Automatically matches your Windows language on first start and comes with three clean looks you can switch anytime: Indigo, Dark, and Light.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Formats & Quality Spotlight -->
+    <section id="formats" class="section section-alt">
+      <div class="container">
+        <div class="split-layout">
+          <div class="split-copy reveal">
+            <span class="eyebrow" data-i18n="fmt_eyebrow">FORMATS &amp; QUALITY</span>
+            <h2 class="section-title" data-i18n="fmt_title">Great-sounding music or crisp HD video — your choice</h2>
+            <p class="section-desc" data-i18n="fmt_desc">
+              Pick your favorite format and quality once in Options. Every download is saved cleanly and ready to play on any device.
+            </p>
+
+            <ul class="check-list">
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="fmt_p1"><strong>MP3 (Music):</strong> Works everywhere — phones, cars, and every music player. Choose <code>128</code>, <code>192</code>, or <code>320 kbps</code> with album cover included.</span>
+              </li>
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="fmt_p2"><strong>OGG (Music):</strong> Saves storage space while keeping great sound — choose <code>Normal</code>, <code>High</code>, or <code>Very High</code> with cover art.</span>
+              </li>
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="fmt_p3"><strong>MP4 (Video):</strong> Perfect for watching offline on your PC, tablet, or TV in sharp <code>HD (720p)</code> or <code>Full HD (1080p)</code>.</span>
+              </li>
+              <li>
+                <span class="check-dot">✓</span>
+                <span data-i18n="fmt_p4"><strong>Clean Song Names:</strong> Automatically removes messy extras like "(Official Music Video)" so your library stays neat and tidy.</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Interactive Format & Quality Preview Card -->
+          <div class="format-mockup reveal" aria-label="Interactive Format Preview">
+            <div class="mockup-head">
+              <div class="mockup-title-group">
+                <span class="mockup-title" data-i18n="mock_fmt_title">Format &amp; Quality Preview</span>
+                <span class="mockup-sub" data-i18n="mock_fmt_sub">Click through the formats VYTD supports</span>
+              </div>
+              <div class="seg-tabs" role="tablist" aria-label="Output format">
+                <button class="seg-tab active" data-fmt="mp3" type="button">MP3</button>
+                <button class="seg-tab" data-fmt="ogg" type="button">OGG</button>
+                <button class="seg-tab" data-fmt="mp4" type="button">MP4</button>
+              </div>
+            </div>
+
+            <div class="quality-row" id="quality-pills" role="group" aria-label="Quality preset"></div>
+
+            <!-- Simulated Download Row -->
+            <div class="sim-row">
+              <div class="sim-thumb" id="sim-thumb">
+                <div class="sim-thumb-art" id="sim-thumb-art"></div>
+                <span class="sim-badge" id="sim-badge">MP3</span>
+              </div>
+              <div class="sim-meta">
+                <div class="sim-track" id="sim-track">Midnight Drive — Retrowave &amp; Synthwave Mix</div>
+                <div class="sim-details" id="sim-details">3:48 · 8.7 MB · MP3 · 320k · Neon Pulse Radio</div>
+              </div>
+              <div class="sim-status">
+                <span class="sim-done">✓ <span data-i18n="sim_ready">Done</span></span>
+              </div>
+            </div>
+
+            <!-- Easy-to-Understand Info Chips -->
+            <div class="spec-grid">
+              <div class="spec-item">
+                <span class="spec-lbl" data-i18n="spec_codec_lbl">File Type</span>
+                <strong class="spec-val" id="spec-codec">MP3 Music File</strong>
+              </div>
+              <div class="spec-item">
+                <span class="spec-lbl" data-i18n="spec_tags_lbl">Cover &amp; Song Info</span>
+                <strong class="spec-val spec-cyan" id="spec-tags">Cover &amp; Info Automatic</strong>
+              </div>
+              <div class="spec-item">
+                <span class="spec-lbl" data-i18n="spec_size_lbl">Approx. Size (4 min)</span>
+                <strong class="spec-val" id="spec-size">~9.5 MB</strong>
+              </div>
+              <div class="spec-item">
+                <span class="spec-lbl" data-i18n="spec_best_lbl">Best For</span>
+                <strong class="spec-val spec-green" id="spec-best">Phone, Car &amp; Players</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive 3-Theme Preview & Why VYTD -->
+    <section id="themes" class="section">
+      <div class="container">
+        <div class="dual-panels">
+          <!-- Interactive Theme Switcher Panel -->
+          <div class="panel reveal">
+            <span class="eyebrow" data-i18n="themes_eyebrow">APPEARANCE</span>
+            <h2 class="panel-title" data-i18n="themes_title">Three Clean Themes</h2>
+            <p class="panel-desc" data-i18n="themes_desc">
+              Switch between Indigo, Dark, and Light anytime in Options and see the new look immediately.
+            </p>
+
+            <div class="theme-cards" role="tablist" aria-label="Theme preview">
+              <button class="theme-card active" data-theme-preview="indigo" type="button">
+                <span class="swatch swatch-indigo"></span>
+                <span data-i18n="theme_indigo">Indigo</span>
+              </button>
+              <button class="theme-card" data-theme-preview="dark" type="button">
+                <span class="swatch swatch-dark"></span>
+                <span data-i18n="theme_dark">Dark</span>
+              </button>
+              <button class="theme-card" data-theme-preview="light" type="button">
+                <span class="swatch swatch-light"></span>
+                <span data-i18n="theme_light">Light</span>
+              </button>
+            </div>
+
+            <!-- Live Mini App Preview that morphs between Indigo, Dark & Light -->
+            <div class="mini-window is-indigo" id="mini-theme-window" aria-label="Live theme preview">
+              <div class="mini-titlebar">
+                <div class="mini-brand">
+                  <img src="assets/icon.png" alt="" class="mini-icon" />
+                  <span>Val's YouTube Downloader</span>
+                  <span class="mini-ver" data-version-label>v1.1.0</span>
+                </div>
+                <div class="mini-ctrls" aria-hidden="true">
+                  <span>—</span><span>□</span><span>×</span>
+                </div>
+              </div>
+              <div class="mini-urlbar">
+                <div class="mini-pill">
+                  <span class="mini-placeholder" data-i18n="mini_placeholder">Insert Link...</span>
+                  <span class="mini-insert-btn" data-i18n="mini_insert">Insert Link</span>
+                </div>
+              </div>
+              <div class="mini-body">
+                <div class="mini-row">
+                  <span class="mini-thumb-dot"></span>
+                  <div class="mini-row-txt">
+                    <strong>Lo-Fi Beats — Night Session</strong>
+                    <span>4:12 · MP3 · 320k</span>
+                  </div>
+                  <span class="mini-done">✓</span>
+                </div>
+                <div class="mini-row">
+                  <span class="mini-thumb-dot mini-thumb-dot-2"></span>
+                  <div class="mini-row-txt">
+                    <strong>Tokyo Rain 4K Ambience</strong>
+                    <span>14.2 MB/s · 68%</span>
+                  </div>
+                  <span class="mini-ring">68%</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Why VYTD & 100% Vibecoded Story -->
+          <div id="why" class="panel reveal">
+            <span class="eyebrow" data-i18n="why_eyebrow">WHY VYTD?</span>
+            <h2 class="panel-title" data-i18n="why_title">Made for Everyday Use. 100% Vibecoded.</h2>
+            <p class="panel-desc" data-i18n="why_desc">
+              Built from scratch as a 100% AI-assisted vibecoding project so saving YouTube music and videos feels fast, clean, and effortless.
+            </p>
+
+            <div class="tech-grid">
+              <div class="tech-item">
+                <strong data-i18n="why_1_t">100% Vibecoded</strong>
+                <span data-i18n="why_1_d">Built end-to-end with AI assistance</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_2_t">Small &amp; Snappy</strong>
+                <span data-i18n="why_2_d">Starts instantly and stays super light</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_3_t">No Ads or Login</strong>
+                <span data-i18n="why_3_d">No pop-ups, no account, 100% private</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_4_t">Zero Setup Hassle</strong>
+                <span data-i18n="why_4_d">Gets everything ready automatically</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_5_t">Always Up to Date</strong>
+                <span data-i18n="why_5_d">1-click updates with saved patch notes</span>
+              </div>
+              <div class="tech-item">
+                <strong data-i18n="why_6_t">English &amp; German</strong>
+                <span data-i18n="why_6_d">Matches your Windows language automatically</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Final CTA & Ko-fi Support -->
+    <section class="section section-cta">
+      <div class="container">
+        <div class="cta-box reveal">
+          <img src="assets/icon.png" alt="VYTD Logo" class="cta-logo" />
+          <h2 class="cta-title" data-i18n="final_title">Ready for fast, clean YouTube downloads?</h2>
+          <p class="cta-desc" data-i18n="final_desc">
+            This started as a personal project and turned out so clean that everyone is welcome to use it. Free, private, and made for Windows 10/11.
+          </p>
+          <div class="cta-buttons">
+            <a href="https://github.com/valnahrok/Vals-Youtube-Downloader/releases/latest" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg" data-download-link>
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/>
+              </svg>
+              <span data-i18n="cta_download">Download for Windows</span>
+            </a>
+            <a href="https://ko-fi.com/valnahrok" target="_blank" rel="noopener noreferrer" class="btn btn-kofi btn-lg">
+              <span>❤️</span>
+              <span data-i18n="cta_kofi">Support on Ko-fi</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <img src="assets/icon.png" alt="" class="footer-icon" />
+        <span>Val's YouTube Downloader (VYTD)</span>
+        <span class="footer-sep">•</span>
+        <span data-i18n="footer_love">Developed with ❤️ by Valnahrok</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/valnahrok/Vals-Youtube-Downloader" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/valnahrok/Vals-Youtube-Downloader/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer_releases">Releases</a>
+        <a href="https://ko-fi.com/valnahrok" target="_blank" rel="noopener noreferrer">Ko-fi</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

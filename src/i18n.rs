@@ -82,7 +82,6 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
                 "Für dieses Release wurden keine detaillierten Release Notes hinterlegt."
             }
             "app_update_later" => "Später",
-            "app_update_btn" => "Aktualisieren",
             "app_update_loading_btn" => "Lade...",
             "app_update_install_btn" => "Aktualisieren & neu starten",
             "app_update_installing_btn" => "Installiere...",
@@ -166,7 +165,6 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "app_update_whats_new" => "What's New (Release Notes)",
             "app_update_no_notes" => "No detailed release notes were provided for this release.",
             "app_update_later" => "Later",
-            "app_update_btn" => "Update",
             "app_update_loading_btn" => "Downloading...",
             "app_update_install_btn" => "Update & Restart",
             "app_update_installing_btn" => "Installing...",

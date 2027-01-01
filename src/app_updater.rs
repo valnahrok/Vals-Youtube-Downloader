@@ -18,6 +18,7 @@ const UPDATE_USER_AGENT: &str = concat!("VYTD/", env!("CARGO_PKG_VERSION"));
 const MAX_RELEASE_JSON_BYTES: usize = 512 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 128 * 1024 * 1024;
+const MIN_INSTALLER_BYTES: u64 = 1024;
 const IO_BUF_CAPACITY: usize = 64 * 1024;
 const TEMP_DIR_PREFIX: &str = "vytd-update-";
 
@@ -52,6 +53,53 @@ struct GitHubAsset {
     size: u64,
 }
 
+/// RAII guard that removes a temporary update staging directory on error or task cancellation
+/// unless explicitly disarmed after verification succeeds.
+struct TempDirGuard {
+    path: Option<PathBuf>,
+}
+
+impl TempDirGuard {
+    const fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+fn has_exe_extension(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
+/// Strips bold (`**`) and inline-code (`` ` ``) markdown markers in a single pass.
+pub fn strip_inline_markdown(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '`' {
+            continue;
+        }
+        if ch == '*' && chars.peek() == Some(&'*') {
+            chars.next();
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Validates that a download URL strictly uses HTTPS and points to an official GitHub host.
 pub fn is_trusted_github_download_url(raw: &str) -> bool {
     let Ok(parsed) = Url::parse(raw) else {
@@ -70,6 +118,38 @@ pub fn is_trusted_github_download_url(raw: &str) -> bool {
             | "release-assets.githubusercontent.com"
             | "github-releases.githubusercontent.com"
     )
+}
+
+fn is_trusted_github_api_url(raw: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw) else {
+        return false;
+    };
+    parsed.scheme() == "https"
+        && parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("api.github.com"))
+}
+
+/// Sanitizes an installer asset name into a safe leaf `.exe` filename, falling back cleanly
+/// if the remote name contains traversal patterns or unexpected characters.
+fn sanitize_installer_filename(raw_name: &str, version: &str) -> String {
+    let leaf = Path::new(raw_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let cleaned: String = leaf
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    if !cleaned.is_empty()
+        && !cleaned.starts_with('.')
+        && !cleaned.contains("..")
+        && has_exe_extension(&cleaned)
+    {
+        cleaned
+    } else {
+        format!("VYTD_{version}_x64.exe")
+    }
 }
 
 /// Parses a semantic version like `v1.2.3`, `1.2.3`, or `1.2` into `(major, minor, patch)`.
@@ -113,12 +193,21 @@ pub fn format_bytes_mb(bytes: u64) -> String {
 }
 
 async fn read_bounded_response(resp: Response, max_bytes: usize) -> Result<Vec<u8>> {
-    let mut buf = Vec::new();
+    if let Some(declared) = resp.content_length()
+        && declared > max_bytes as u64
+    {
+        return Err(anyhow!("Response exceeds safety size limit"));
+    }
+    let initial_cap = resp
+        .content_length()
+        .and_then(|n| usize::try_from(n).ok())
+        .map_or(0, |n| n.min(max_bytes));
+    let mut buf = Vec::with_capacity(initial_cap);
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
         if buf.len().saturating_add(chunk.len()) > max_bytes {
-            return Err(anyhow!("Antwort überschreitet das Sicherheitslimit"));
+            return Err(anyhow!("Response exceeds safety size limit"));
         }
         buf.extend_from_slice(&chunk);
     }
@@ -141,8 +230,8 @@ pub fn localized_release_notes(notes: &str, lang: Language) -> String {
 
     for line in notes.lines() {
         let trimmed = line.trim();
-        let heading = trimmed.trim_start_matches('#').trim().to_ascii_lowercase();
         if trimmed.starts_with('#') {
+            let heading = trimmed.trim_start_matches('#').trim().to_ascii_lowercase();
             if matches!(heading.as_str(), "deutsch" | "german" | "de")
                 || heading.starts_with("deutsch ")
                 || heading.starts_with("neu in ")
@@ -188,18 +277,14 @@ pub fn release_notes_preview(notes: &str, lang: Language) -> Option<String> {
         }
         if trimmed.starts_with('#') {
             if fallback_heading.is_none() {
-                let h = trimmed.trim_start_matches('#').trim().replace("**", "");
-                if !h.is_empty() {
-                    fallback_heading = Some(h);
+                let heading = strip_inline_markdown(trimmed.trim_start_matches('#').trim());
+                if !heading.is_empty() {
+                    fallback_heading = Some(heading);
                 }
             }
             continue;
         }
-        let cleaned = trimmed
-            .trim_start_matches(['-', '*', '•'])
-            .trim()
-            .replace("**", "")
-            .replace('`', "");
+        let cleaned = strip_inline_markdown(trimmed.trim_start_matches(['-', '*', '•']).trim());
         if !cleaned.is_empty() {
             return Some(cleaned);
         }
@@ -218,15 +303,15 @@ pub async fn check_for_update(client: &Client) -> Result<Option<UpdateReleaseInf
         .timeout(Duration::from_secs(12))
         .send()
         .await
-        .context("GitHub-Update-Prüfung fehlgeschlagen")?;
+        .context("GitHub release check failed")?;
 
-    if !resp.status().is_success() {
+    if !resp.status().is_success() || !is_trusted_github_api_url(resp.url().as_str()) {
         return Ok(None);
     }
 
     let bytes = read_bounded_response(resp, MAX_RELEASE_JSON_BYTES).await?;
     let release: GitHubRelease =
-        serde_json::from_slice(&bytes).context("Ungültige GitHub-Release-Antwort")?;
+        serde_json::from_slice(&bytes).context("Invalid GitHub release payload")?;
 
     Ok(select_update_from_release(release, CURRENT_VERSION))
 }
@@ -259,8 +344,7 @@ fn select_update_from_release(
         })
         .or_else(|| {
             release.assets.iter().find(|a| {
-                let lower = a.name.to_ascii_lowercase();
-                lower.ends_with(".exe") && lower.contains("setup")
+                has_exe_extension(&a.name) && a.name.to_ascii_lowercase().contains("setup")
             })
         })?;
 
@@ -275,8 +359,8 @@ fn select_update_from_release(
         .assets
         .iter()
         .find(|a| {
-            let lower = a.name.to_ascii_lowercase();
-            lower == "sha256sums.txt" || lower == "sha256sums"
+            a.name.eq_ignore_ascii_case("sha256sums.txt")
+                || a.name.eq_ignore_ascii_case("sha256sums")
         })
         .map(|a| a.browser_download_url.clone())
         .filter(|u| is_trusted_github_download_url(u));
@@ -320,6 +404,29 @@ pub fn parse_sha256_for_asset(content: &str, asset_name: &str) -> Option<String>
     None
 }
 
+async fn fetch_expected_sha256(client: &Client, cs_url: &str, asset_name: &str) -> Result<String> {
+    if !is_trusted_github_download_url(cs_url) {
+        return Err(anyhow!("Untrusted checksum URL"));
+    }
+    let cs_resp = client
+        .get(cs_url)
+        .header("User-Agent", UPDATE_USER_AGENT)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .context("Failed to download SHA256SUMS.txt")?;
+    if !cs_resp.status().is_success() {
+        return Err(anyhow!("SHA256SUMS.txt returned HTTP {}", cs_resp.status()));
+    }
+    if !is_trusted_github_download_url(cs_resp.url().as_str()) {
+        return Err(anyhow!("Checksum redirect to untrusted host"));
+    }
+    let cs_bytes = read_bounded_response(cs_resp, MAX_CHECKSUMS_BYTES).await?;
+    let cs_text = String::from_utf8_lossy(&cs_bytes);
+    parse_sha256_for_asset(&cs_text, asset_name)
+        .ok_or_else(|| anyhow!("Missing valid SHA-256 entry for {asset_name}"))
+}
+
 /// Downloads the installer to a dedicated temporary directory, verifies the Windows PE header,
 /// enforces the size cap, and verifies the SHA-256 digest whenever `SHA256SUMS.txt` is published.
 pub async fn download_and_verify_installer(
@@ -327,30 +434,12 @@ pub async fn download_and_verify_installer(
     info: &UpdateReleaseInfo,
 ) -> Result<PathBuf> {
     if !is_trusted_github_download_url(&info.installer_url) {
-        return Err(anyhow!("Nicht vertrauenswürdige Download-URL"));
+        return Err(anyhow!("Untrusted installer download URL"));
     }
 
-    let expected_sha256 = if let Some(cs_url) = info.checksums_url.as_deref() {
-        if !is_trusted_github_download_url(cs_url) {
-            return Err(anyhow!("Nicht vertrauenswürdige Checksum-URL"));
-        }
-        let cs_resp = client
-            .get(cs_url)
-            .header("User-Agent", UPDATE_USER_AGENT)
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .context("SHA256SUMS.txt konnte nicht geladen werden")?;
-        if !cs_resp.status().is_success() {
-            return Err(anyhow!("SHA256SUMS.txt lieferte HTTP {}", cs_resp.status()));
-        }
-        let cs_bytes = read_bounded_response(cs_resp, MAX_CHECKSUMS_BYTES).await?;
-        let cs_text = String::from_utf8_lossy(&cs_bytes);
-        let parsed = parse_sha256_for_asset(&cs_text, &info.installer_name)
-            .ok_or_else(|| anyhow!("Kein gültiger SHA-256-Eintrag für {}", info.installer_name))?;
-        Some(parsed)
-    } else {
-        None
+    let expected_sha256 = match info.checksums_url.as_deref() {
+        Some(cs_url) => Some(fetch_expected_sha256(client, cs_url, &info.installer_name).await?),
+        None => None,
     };
 
     let update_dir = std::env::temp_dir().join(format!(
@@ -361,18 +450,10 @@ pub async fn download_and_verify_installer(
     ));
     tokio::fs::create_dir_all(&update_dir)
         .await
-        .context("Temp-Ordner konnte nicht erstellt werden")?;
+        .context("Failed to create temporary update folder")?;
+    let mut dir_guard = TempDirGuard::new(update_dir.clone());
 
-    let safe_filename = info
-        .installer_name
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-        .collect::<String>();
-    let target_name = if safe_filename.ends_with(".exe") {
-        safe_filename
-    } else {
-        format!("VYTD_{}_x64.exe", info.version)
-    };
+    let target_name = sanitize_installer_filename(&info.installer_name, &info.version);
     let installer_path = update_dir.join(target_name);
 
     let resp = client
@@ -381,72 +462,64 @@ pub async fn download_and_verify_installer(
         .timeout(Duration::from_secs(120))
         .send()
         .await
-        .context("Installer-Download fehlgeschlagen")?;
+        .context("Installer download failed")?;
     if !resp.status().is_success() {
-        let _ = fs::remove_dir_all(&update_dir);
-        return Err(anyhow!("Download lieferte HTTP {}", resp.status()));
+        return Err(anyhow!("Download returned HTTP {}", resp.status()));
     }
     if !is_trusted_github_download_url(resp.url().as_str()) {
-        let _ = fs::remove_dir_all(&update_dir);
-        return Err(anyhow!("Weiterleitung auf nicht vertrauenswürdigen Host"));
+        return Err(anyhow!("Redirected to an untrusted host"));
+    }
+    if let Some(declared) = resp.content_length() {
+        if declared > MAX_INSTALLER_BYTES {
+            return Err(anyhow!("Installer exceeds maximum size limit"));
+        }
+        if info.installer_size > 0 && declared != info.installer_size {
+            return Err(anyhow!("Installer size does not match GitHub release"));
+        }
     }
 
-    let write_res: Result<(u64, String, [u8; 2])> = async {
-        let file = tokio::fs::File::create(&installer_path).await?;
-        let mut writer = BufWriter::with_capacity(IO_BUF_CAPACITY, file);
-        let mut hasher = Sha256::new();
-        let mut stream = resp.bytes_stream();
-        let mut total_written: u64 = 0;
-        let mut magic = [0u8; 2];
-        let mut magic_filled = 0usize;
+    let file = tokio::fs::File::create(&installer_path).await?;
+    let mut writer = BufWriter::with_capacity(IO_BUF_CAPACITY, file);
+    let mut hasher = Sha256::new();
+    let mut stream = resp.bytes_stream();
+    let mut total_written: u64 = 0;
+    let mut magic = [0u8; 2];
+    let mut magic_filled = 0usize;
 
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk?;
-            let n = chunk.len();
-            total_written = total_written.saturating_add(n as u64);
-            if total_written > MAX_INSTALLER_BYTES {
-                return Err(anyhow!("Installer überschreitet das maximale Größenlimit"));
-            }
-            if magic_filled < 2 {
-                let take = (2 - magic_filled).min(n);
-                magic[magic_filled..magic_filled + take].copy_from_slice(&chunk[..take]);
-                magic_filled += take;
-            }
-            hasher.update(&chunk);
-            writer.write_all(&chunk).await?;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk?;
+        let n = chunk.len();
+        total_written = total_written.saturating_add(n as u64);
+        if total_written > MAX_INSTALLER_BYTES {
+            return Err(anyhow!("Installer exceeds maximum size limit"));
         }
-        writer.flush().await?;
-        Ok((total_written, hasher.finalize_hex(), magic))
+        if magic_filled < 2 {
+            let take = (2 - magic_filled).min(n);
+            magic[magic_filled..magic_filled + take].copy_from_slice(&chunk[..take]);
+            magic_filled += take;
+        }
+        hasher.update(&chunk);
+        writer.write_all(&chunk).await?;
     }
-    .await;
+    writer.flush().await?;
+    drop(writer);
 
-    let (total_written, actual_hash, magic) = match write_res {
-        Ok(v) => v,
-        Err(err) => {
-            let _ = fs::remove_dir_all(&update_dir);
-            return Err(err);
-        }
-    };
-
-    if total_written < 1024 || magic != *b"MZ" {
-        let _ = fs::remove_dir_all(&update_dir);
-        return Err(anyhow!(
-            "Heruntergeladene Datei ist kein gültiger Windows-Installer"
-        ));
+    if total_written < MIN_INSTALLER_BYTES || magic != *b"MZ" {
+        return Err(anyhow!("Downloaded file is not a valid Windows installer"));
     }
 
     if info.installer_size > 0 && total_written != info.installer_size {
-        let _ = fs::remove_dir_all(&update_dir);
-        return Err(anyhow!("Dateigröße weicht vom GitHub-Release ab"));
+        return Err(anyhow!("Downloaded file size differs from GitHub release"));
     }
 
+    let actual_hash = hasher.finalize_hex();
     if let Some(expected) = expected_sha256
         && actual_hash != expected
     {
-        let _ = fs::remove_dir_all(&update_dir);
-        return Err(anyhow!("SHA-256-Prüfsumme stimmt nicht überein"));
+        return Err(anyhow!("SHA-256 checksum mismatch"));
     }
 
+    dir_guard.disarm();
     Ok(installer_path)
 }
 
@@ -484,9 +557,7 @@ pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
         // Per Win32 docs, ShellExecuteW returns a value > 32 on success.
         let code = ret as isize;
         if code <= 32 {
-            return Err(anyhow!(
-                "Installer konnte nicht gestartet werden (Win32-Code {code})"
-            ));
+            return Err(anyhow!("Failed to launch installer (Win32 code {code})"));
         }
         Ok(())
     }
@@ -494,12 +565,13 @@ pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
     {
         let _ = installer_path;
         Err(anyhow!(
-            "Automatische Installation nur unter Windows verfügbar"
+            "Automatic installation is only supported on Windows"
         ))
     }
 }
 
 /// Cleans up leftover temporary update download folders from previous sessions.
+/// Skips symlinks/reparse points for safety.
 pub fn cleanup_stale_update_dirs() {
     let temp = std::env::temp_dir();
     let Ok(entries) = fs::read_dir(&temp) else {
@@ -510,7 +582,7 @@ pub fn cleanup_stale_update_dirs() {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if name_str.starts_with(TEMP_DIR_PREFIX) {
+        if name_str.starts_with(TEMP_DIR_PREFIX) && entry.file_type().is_ok_and(|ft| ft.is_dir()) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -642,6 +714,7 @@ impl Sha256 {
         }
     }
 
+    #[allow(clippy::many_single_char_names)]
     fn compress(&mut self, block: &[u8; 64]) {
         let mut w = [0u32; 64];
         let (chunks, _) = block.as_chunks::<4>();
@@ -740,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn validates_trusted_github_download_urls() {
+    fn validates_trusted_github_download_and_api_urls() {
         assert!(is_trusted_github_download_url(
             "https://github.com/valnahrok/Vals-Youtube-Downloader/releases/download/v1.0.6/VYTD_1.0.6_x64.exe"
         ));
@@ -753,6 +826,30 @@ mod tests {
         assert!(!is_trusted_github_download_url(
             "https://evil.example.com/VYTD_1.0.6_x64.exe"
         ));
+        assert!(is_trusted_github_api_url(GITHUB_LATEST_RELEASE_URL));
+        assert!(!is_trusted_github_api_url(
+            "https://evil.example.com/latest"
+        ));
+    }
+
+    #[test]
+    fn sanitizes_installer_filenames_against_traversal() {
+        assert_eq!(
+            sanitize_installer_filename("VYTD_1.0.6_x64.exe", "1.0.6"),
+            "VYTD_1.0.6_x64.exe"
+        );
+        assert_eq!(
+            sanitize_installer_filename("../../evil.exe", "1.0.6"),
+            "evil.exe"
+        );
+        assert_eq!(
+            sanitize_installer_filename("..exe", "1.0.6"),
+            "VYTD_1.0.6_x64.exe"
+        );
+        assert_eq!(
+            sanitize_installer_filename("not_an_exe.bat", "1.0.6"),
+            "VYTD_1.0.6_x64.exe"
+        );
     }
 
     #[test]
@@ -789,7 +886,7 @@ mod tests {
 
         let rel = GitHubRelease {
             tag_name: "v1.1.0".to_string(),
-            body: Some("## What's New\r\n- Silent Auto-Update\r\n- Performance boost".to_string()),
+            body: Some("## What's New\r\n- **Silent** `Auto-Update`\r\n- Performance boost".to_string()),
             draft: false,
             prerelease: false,
             assets: vec![
@@ -834,5 +931,24 @@ mod tests {
             release_notes_preview(bilingual, Language::En).as_deref(),
             Some("New Auto-Updater")
         );
+    }
+
+    #[test]
+    fn temp_dir_guard_removes_dir_unless_disarmed() {
+        let base = std::env::temp_dir();
+        let d1 = base.join("vytd_test_dir_guard_cleanup");
+        let d2 = base.join("vytd_test_dir_guard_keep");
+        let _ = fs::create_dir_all(&d1);
+        let _ = fs::create_dir_all(&d2);
+
+        {
+            let _g1 = TempDirGuard::new(d1.clone());
+            let mut g2 = TempDirGuard::new(d2.clone());
+            g2.disarm();
+        }
+
+        assert!(!d1.exists());
+        assert!(d2.exists());
+        let _ = fs::remove_dir_all(&d2);
     }
 }

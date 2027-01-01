@@ -2,11 +2,11 @@ use std::borrow::Cow;
 
 use gpui::{
     Anchor, BoxShadow, Context, FontWeight, ObjectFit, Pixels, SharedString, anchored, deferred,
-    div, img, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, svg,
+    div, img, point, prelude::*, px, rgb, rgba, svg,
 };
 
 use crate::app_updater::{
-    CURRENT_VERSION, format_bytes_mb, is_newer_version, localized_release_notes, parse_semver,
+    CURRENT_VERSION, CachedReleaseNote, format_bytes_mb, localized_release_notes, parse_semver,
 };
 use crate::assets::about_icon_image;
 use crate::i18n::{
@@ -840,16 +840,8 @@ fn render_ytdlp_tab(
     let check_hover_bg = theme.bg_card_hover;
     let text_main = theme.text_main;
     let text_muted = theme.text_muted;
-    let update_bg = linear_gradient(
-        135.0,
-        linear_color_stop(status_done.opacity(0.26), 0.0),
-        linear_color_stop(status_done.opacity(0.10), 1.0),
-    );
-    let update_hover_bg = linear_gradient(
-        135.0,
-        linear_color_stop(status_done.opacity(0.38), 0.0),
-        linear_color_stop(status_done.opacity(0.17), 1.0),
-    );
+    let update_bg = theme.btn_success_gradient();
+    let update_hover_bg = theme.btn_success_hover_gradient();
     let status_is_error = ytdlp_status.state == YtdlpUpdateState::Error;
 
     div()
@@ -1060,18 +1052,9 @@ fn render_app_update_tab(
     let check_hover_bg = theme.bg_card_hover;
     let text_main = theme.text_main;
     let text_muted = theme.text_muted;
-    let text_dim = theme.text_dim;
 
-    let install_bg = linear_gradient(
-        135.0,
-        linear_color_stop(status_done.opacity(0.26), 0.0),
-        linear_color_stop(status_done.opacity(0.10), 1.0),
-    );
-    let install_hover_bg = linear_gradient(
-        135.0,
-        linear_color_stop(status_done.opacity(0.38), 0.0),
-        linear_color_stop(status_done.opacity(0.17), 1.0),
-    );
+    let install_bg = theme.btn_success_gradient();
+    let install_hover_bg = theme.btn_success_hover_gradient();
 
     let status_banner = app_update_status_banner(lang, app_update, theme);
 
@@ -1242,135 +1225,148 @@ fn render_app_update_tab(
                     tr("app_update_patchnotes_title", lang),
                     theme,
                 ))
-                .children(app_update.patchnotes.iter().map(|entry| {
-                    let entry_semver = parse_semver(&entry.tag_name);
-                    let is_current = current_semver.is_some() && entry_semver == current_semver;
-                    let is_newer = is_newer_version(CURRENT_VERSION, &entry.tag_name);
-                    let localized = localized_release_notes(&entry.body, lang);
-                    let lines: Vec<String> = localized
-                        .lines()
-                        .map(str::trim)
-                        .filter(|l| !l.is_empty())
-                        .map(str::to_string)
-                        .collect();
+                .children(
+                    app_update
+                        .patchnotes
+                        .iter()
+                        .map(|entry| render_patchnote_card(entry, current_semver, lang, theme)),
+                ),
+        )
+}
 
+fn render_patchnote_card(
+    entry: &CachedReleaseNote,
+    current_semver: Option<(u64, u64, u64)>,
+    lang: Language,
+    theme: &Theme,
+) -> impl IntoElement {
+    let accent_cyan = theme.accent_cyan;
+    let status_done = theme.status_done;
+    let border_glass = theme.border_glass;
+    let text_main = theme.text_main;
+    let text_muted = theme.text_muted;
+    let text_dim = theme.text_dim;
+
+    let entry_semver = parse_semver(&entry.tag_name);
+    let is_current = current_semver.is_some() && entry_semver == current_semver;
+    let is_newer = matches!((current_semver, entry_semver), (Some(cur), Some(cand)) if cand > cur);
+    let localized = localized_release_notes(&entry.body, lang);
+    let lines: Vec<&str> = localized
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+
+    div()
+        .w_full()
+        .p(px(14.0))
+        .rounded(px(10.0))
+        .bg(theme.bg_input)
+        .border_1()
+        .border_color(if is_newer {
+            accent_cyan.opacity(0.45)
+        } else {
+            border_glass
+        })
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        // Release Header
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
                     div()
-                        .w_full()
-                        .p(px(14.0))
-                        .rounded(px(10.0))
-                        .bg(theme.bg_input)
-                        .border_1()
-                        .border_color(if is_newer {
-                            accent_cyan.opacity(0.45)
-                        } else {
-                            border_glass
-                        })
+                        .flex_1()
+                        .min_w_0()
                         .flex()
-                        .flex_col()
+                        .items_center()
                         .gap(px(8.0))
-                        // Release Header
                         .child(
                             div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .px(px(8.0))
-                                                .py(px(2.0))
-                                                .rounded(px(999.0))
-                                                .bg(theme.tab_active_gradient())
-                                                .border_1()
-                                                .border_color(accent_cyan.opacity(0.45))
-                                                .text_size(px(11.0))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(accent_cyan)
-                                                .child(entry.tag_name.clone()),
-                                        )
-                                        .when(is_current, |row| {
-                                            row.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .px(px(7.0))
-                                                    .py(px(2.0))
-                                                    .rounded(px(999.0))
-                                                    .bg(status_done.opacity(0.16))
-                                                    .border_1()
-                                                    .border_color(status_done.opacity(0.45))
-                                                    .text_size(px(10.0))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(status_done)
-                                                    .child(tr("app_update_badge_current", lang)),
-                                            )
-                                        })
-                                        .when(is_newer, |row| {
-                                            row.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .px(px(7.0))
-                                                    .py(px(2.0))
-                                                    .rounded(px(999.0))
-                                                    .bg(accent_cyan.opacity(0.18))
-                                                    .border_1()
-                                                    .border_color(accent_cyan.opacity(0.55))
-                                                    .text_size(px(10.0))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(accent_cyan)
-                                                    .child(tr("app_update_badge_new", lang)),
-                                            )
-                                        })
-                                        .child(
-                                            div()
-                                                .text_size(px(12.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(text_main)
-                                                .truncate()
-                                                .child(entry.name.clone()),
-                                        ),
-                                )
-                                .when(!entry.published_at.is_empty(), |row| {
-                                    row.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(px(11.0))
-                                            .text_color(text_dim)
-                                            .child(entry.published_at.clone()),
-                                    )
-                                }),
+                                .flex_shrink_0()
+                                .px(px(8.0))
+                                .py(px(2.0))
+                                .rounded(px(999.0))
+                                .bg(theme.tab_active_gradient())
+                                .border_1()
+                                .border_color(accent_cyan.opacity(0.45))
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(accent_cyan)
+                                .child(entry.tag_name.clone()),
                         )
-                        // Release Patchnotes Lines
-                        .child(if lines.is_empty() {
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(text_muted)
-                                .child(tr("app_update_no_notes", lang))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.5))
-                                .children(lines.iter().map(|line| {
-                                    render_markdown_note_line(
-                                        line,
-                                        accent_cyan,
-                                        text_main,
-                                        text_muted,
-                                    )
-                                }))
-                                .into_any_element()
+                        .when(is_current, |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(7.0))
+                                    .py(px(2.0))
+                                    .rounded(px(999.0))
+                                    .bg(status_done.opacity(0.16))
+                                    .border_1()
+                                    .border_color(status_done.opacity(0.45))
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(status_done)
+                                    .child(tr("app_update_badge_current", lang)),
+                            )
                         })
-                })),
+                        .when(is_newer, |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(7.0))
+                                    .py(px(2.0))
+                                    .rounded(px(999.0))
+                                    .bg(accent_cyan.opacity(0.18))
+                                    .border_1()
+                                    .border_color(accent_cyan.opacity(0.55))
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(accent_cyan)
+                                    .child(tr("app_update_badge_new", lang)),
+                            )
+                        })
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(text_main)
+                                .truncate()
+                                .child(entry.name.clone()),
+                        ),
+                )
+                .when(!entry.published_at.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.0))
+                            .text_color(text_dim)
+                            .child(entry.published_at.clone()),
+                    )
+                }),
         )
+        // Release Patchnotes Lines
+        .child(if lines.is_empty() {
+            div()
+                .text_size(px(12.0))
+                .text_color(text_muted)
+                .child(tr("app_update_no_notes", lang))
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.5))
+                .children(lines.into_iter().map(|line| {
+                    render_markdown_note_line(line, accent_cyan, text_main, text_muted)
+                }))
+                .into_any_element()
+        })
 }
 
 fn render_about_tab(lang: Language, theme: &Theme) -> impl IntoElement {

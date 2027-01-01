@@ -84,6 +84,23 @@ impl Theme {
         self.accent_cyan.opacity(0.35)
     }
 
+    /// Distinct emerald-green gradient for primary update/install action buttons.
+    pub fn btn_success_gradient(&self) -> Background {
+        linear_gradient(
+            135.0,
+            linear_color_stop(self.status_done.opacity(0.26), 0.0),
+            linear_color_stop(self.status_done.opacity(0.10), 1.0),
+        )
+    }
+
+    pub fn btn_success_hover_gradient(&self) -> Background {
+        linear_gradient(
+            135.0,
+            linear_color_stop(self.status_done.opacity(0.38), 0.0),
+            linear_color_stop(self.status_done.opacity(0.17), 1.0),
+        )
+    }
+
     pub fn from_mode(mode: ThemeMode) -> Self {
         match mode {
             ThemeMode::DarkBlue => Self {

@@ -436,8 +436,15 @@ impl ValsDownloaderApp {
                 }
 
                 if let Some(rel) = release {
+                    let is_same_version = self
+                        .app_update
+                        .release
+                        .as_ref()
+                        .is_some_and(|prev| prev.version == rel.version);
+                    if manual || !is_same_version {
+                        self.app_update.banner_dismissed = false;
+                    }
                     self.app_update.release = Some(rel);
-                    self.app_update.banner_dismissed = false;
                     self.app_update.check_state = AppUpdateCheckState::UpdateAvailable;
                     self.app_update.error = None;
                     return true;
@@ -450,6 +457,7 @@ impl ValsDownloaderApp {
                             &err,
                         ))
                     } else {
+                        self.app_update.release = None;
                         AppUpdateCheckState::UpToDate
                     };
                     return true;

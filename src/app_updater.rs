@@ -12,8 +12,6 @@ use crate::settings::{Language, app_data_dir};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const GITHUB_LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/valnahrok/Vals-Youtube-Downloader/releases/latest";
 const GITHUB_RELEASES_LIST_URL: &str =
     "https://api.github.com/repos/valnahrok/Vals-Youtube-Downloader/releases?per_page=10";
 const UPDATE_USER_AGENT: &str = concat!("VYTD/", env!("CARGO_PKG_VERSION"));
@@ -21,8 +19,15 @@ const MAX_RELEASE_JSON_BYTES: usize = 512 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 128 * 1024 * 1024;
 const MIN_INSTALLER_BYTES: u64 = 1024;
+const MAX_CACHED_RELEASES: usize = 10;
 const IO_BUF_CAPACITY: usize = 64 * 1024;
 const TEMP_DIR_PREFIX: &str = "vytd-update-";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateCheckOutcome {
+    pub latest_update: Option<UpdateReleaseInfo>,
+    pub patchnotes: Vec<CachedReleaseNote>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedReleaseNote {
@@ -338,14 +343,16 @@ pub fn builtin_current_patchnote() -> CachedReleaseNote {
     }
 }
 
-/// Loads cached release patch notes from `%APPDATA%\ValsYoutubeDownloader\patchnotes.json`.
-/// Falls back to the built-in entry for the installed version if no cache file exists yet.
+/// Loads cached release patch notes from `%APPDATA%\ValsYoutubeDownloader\patchnotes.json`
+/// with a strict file-size cap. Falls back to the built-in entry if no valid cache exists yet.
 pub fn load_cached_patchnotes() -> Vec<CachedReleaseNote> {
     let file = patchnotes_file();
-    if let Ok(raw) = fs::read_to_string(&file)
-        && let Ok(parsed) = serde_json::from_str::<Vec<CachedReleaseNote>>(&raw)
+    if fs::metadata(&file).is_ok_and(|m| m.len() <= MAX_RELEASE_JSON_BYTES as u64)
+        && let Ok(raw) = fs::read_to_string(&file)
+        && let Ok(mut parsed) = serde_json::from_str::<Vec<CachedReleaseNote>>(&raw)
         && !parsed.is_empty()
     {
+        parsed.truncate(MAX_CACHED_RELEASES);
         return parsed;
     }
     vec![builtin_current_patchnote()]
@@ -357,7 +364,8 @@ pub fn save_cached_patchnotes(notes: &[CachedReleaseNote]) -> std::io::Result<()
     fs::create_dir_all(&dir)?;
     let file = patchnotes_file();
     let tmp = dir.join("patchnotes.json.tmp");
-    let json = serde_json::to_string_pretty(notes)
+    let capped = &notes[..notes.len().min(MAX_CACHED_RELEASES)];
+    let json = serde_json::to_string_pretty(capped)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     fs::write(&tmp, &json)?;
     if fs::rename(&tmp, &file).is_err() {
@@ -367,8 +375,9 @@ pub fn save_cached_patchnotes(notes: &[CachedReleaseNote]) -> std::io::Result<()
     Ok(())
 }
 
-/// Fetches recent stable GitHub Releases (up to 10) for the persistent Patchnotes history.
-pub async fn fetch_recent_releases(client: &Client) -> Result<Vec<CachedReleaseNote>> {
+/// Fetches recent stable GitHub Releases in a single API call, returning both the highest
+/// newer installable update (if any) and the persistent patch notes history.
+pub async fn check_for_update_and_patchnotes(client: &Client) -> Result<UpdateCheckOutcome> {
     let resp = client
         .get(GITHUB_RELEASES_LIST_URL)
         .header("User-Agent", UPDATE_USER_AGENT)
@@ -377,17 +386,33 @@ pub async fn fetch_recent_releases(client: &Client) -> Result<Vec<CachedReleaseN
         .timeout(Duration::from_secs(12))
         .send()
         .await
-        .context("Failed to fetch GitHub releases list")?;
+        .context("GitHub release check failed")?;
 
-    if !resp.status().is_success() || !is_trusted_github_api_url(resp.url().as_str()) {
+    if !resp.status().is_success() {
         return Err(anyhow!("GitHub releases returned HTTP {}", resp.status()));
+    }
+    if !is_trusted_github_api_url(resp.url().as_str()) {
+        return Err(anyhow!("Redirected to untrusted API host"));
     }
 
     let bytes = read_bounded_response(resp, MAX_RELEASE_JSON_BYTES).await?;
     let releases: Vec<GitHubRelease> =
         serde_json::from_slice(&bytes).context("Invalid GitHub releases payload")?;
 
-    Ok(extract_cached_patchnotes(releases))
+    Ok(evaluate_releases(releases, CURRENT_VERSION))
+}
+
+fn evaluate_releases(releases: Vec<GitHubRelease>, current_version: &str) -> UpdateCheckOutcome {
+    let latest_update = releases
+        .iter()
+        .filter_map(|r| select_update_from_release(r, current_version))
+        .max_by_key(|info| parse_semver(&info.version));
+
+    let patchnotes = extract_cached_patchnotes(releases);
+    UpdateCheckOutcome {
+        latest_update,
+        patchnotes,
+    }
 }
 
 fn extract_cached_patchnotes(releases: Vec<GitHubRelease>) -> Vec<CachedReleaseNote> {
@@ -412,36 +437,12 @@ fn extract_cached_patchnotes(releases: Vec<GitHubRelease>) -> Vec<CachedReleaseN
                 body,
             })
         })
-        .take(10)
+        .take(MAX_CACHED_RELEASES)
         .collect()
 }
 
-/// Checks GitHub Releases for a newer stable version with a `VYTD_<version>_x64.exe` asset.
-/// Returns `Ok(None)` when already up to date or no matching installer asset is published.
-pub async fn check_for_update(client: &Client) -> Result<Option<UpdateReleaseInfo>> {
-    let resp = client
-        .get(GITHUB_LATEST_RELEASE_URL)
-        .header("User-Agent", UPDATE_USER_AGENT)
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .context("GitHub release check failed")?;
-
-    if !resp.status().is_success() || !is_trusted_github_api_url(resp.url().as_str()) {
-        return Ok(None);
-    }
-
-    let bytes = read_bounded_response(resp, MAX_RELEASE_JSON_BYTES).await?;
-    let release: GitHubRelease =
-        serde_json::from_slice(&bytes).context("Invalid GitHub release payload")?;
-
-    Ok(select_update_from_release(release, CURRENT_VERSION))
-}
-
 fn select_update_from_release(
-    release: GitHubRelease,
+    release: &GitHubRelease,
     current_version: &str,
 ) -> Option<UpdateReleaseInfo> {
     if release.draft || release.prerelease {
@@ -491,7 +492,7 @@ fn select_update_from_release(
 
     Some(UpdateReleaseInfo {
         version,
-        release_notes: sanitize_release_notes(release.body),
+        release_notes: sanitize_release_notes(release.body.clone()),
         installer_name: installer.name.clone(),
         installer_url: installer.browser_download_url.clone(),
         installer_size: installer.size,
@@ -950,7 +951,7 @@ mod tests {
         assert!(!is_trusted_github_download_url(
             "https://evil.example.com/VYTD_1.0.6_x64.exe"
         ));
-        assert!(is_trusted_github_api_url(GITHUB_LATEST_RELEASE_URL));
+        assert!(is_trusted_github_api_url(GITHUB_RELEASES_LIST_URL));
         assert!(!is_trusted_github_api_url(
             "https://evil.example.com/latest"
         ));
@@ -1028,7 +1029,7 @@ mod tests {
                 },
             ],
         };
-        let picked = select_update_from_release(rel, "1.0.5").expect("should select v1.1.0");
+        let picked = select_update_from_release(&rel, "1.0.5").expect("should select v1.1.0");
         assert_eq!(picked.version, "1.1.0");
         assert_eq!(picked.installer_name, "VYTD_1.1.0_x64.exe");
         assert!(picked.checksums_url.is_some());
@@ -1109,9 +1110,10 @@ mod tests {
                 assets: vec![],
             },
         ];
-        let notes = extract_cached_patchnotes(releases);
-        assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].tag_name, "v1.0.6");
-        assert_eq!(notes[0].published_at, "2027-01-01");
+        let outcome = evaluate_releases(releases, "1.0.5");
+        assert_eq!(outcome.patchnotes.len(), 1);
+        assert_eq!(outcome.patchnotes[0].tag_name, "v1.0.6");
+        assert_eq!(outcome.patchnotes[0].published_at, "2027-01-01");
+        assert!(outcome.latest_update.is_none());
     }
 }

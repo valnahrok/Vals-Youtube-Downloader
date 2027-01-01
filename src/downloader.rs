@@ -13,8 +13,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::app_updater::{
-    CachedReleaseNote, UpdateReleaseInfo, check_for_update, download_and_verify_installer,
-    fetch_recent_releases,
+    CachedReleaseNote, UpdateReleaseInfo, check_for_update_and_patchnotes,
+    download_and_verify_installer,
 };
 use crate::i18n::{tr, tr_download_error, tr_fetch_error};
 use crate::metadata::{TrackMeta, fetch_thumbnail_image, process_metadata_and_cover};
@@ -416,16 +416,16 @@ impl DownloadEngineHandle {
                         let cl = client.clone();
                         let tx = event_tx.clone();
                         tokio::spawn(async move {
-                            let (update_res, notes_res) = futures_util::future::join(
-                                check_for_update(&cl),
-                                fetch_recent_releases(&cl),
-                            )
-                            .await;
-                            let patchnotes = notes_res.ok().filter(|v| !v.is_empty());
-                            let (release, error) = match update_res {
-                                Ok(rel) => (rel, None),
-                                Err(err) => (None, Some(err.to_string())),
-                            };
+                            let (release, patchnotes, error) =
+                                match check_for_update_and_patchnotes(&cl).await {
+                                    Ok(outcome) => (
+                                        outcome.latest_update,
+                                        (!outcome.patchnotes.is_empty())
+                                            .then_some(outcome.patchnotes),
+                                        None,
+                                    ),
+                                    Err(err) => (None, None, Some(err.to_string())),
+                                };
                             let _ = tx.send(ManagerEvent::AppUpdateCheckCompleted {
                                 release,
                                 patchnotes,

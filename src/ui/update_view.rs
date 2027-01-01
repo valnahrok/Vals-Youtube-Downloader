@@ -375,11 +375,10 @@ pub fn render_update_notes_modal(
     let header_title = tr_app_update_available(lang, &info.version);
     let version_transition = format!("v{CURRENT_VERSION}  →  v{}", info.version);
     let localized_notes = localized_release_notes(&info.release_notes, lang);
-    let notes_lines: Vec<String> = localized_notes
+    let notes_lines: Vec<&str> = localized_notes
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .map(str::to_string)
         .collect();
 
     let mut modal_bg = theme.bg_card_solid;

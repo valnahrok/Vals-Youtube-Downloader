@@ -71,6 +71,22 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "startup_install_js" => "Lade JS-Runtime (Deno) für YouTube...",
             "startup_init" => "Initialisiere Programm...",
             "startup_done" => "Installation erfolgreich!",
+            "app_update_downloading_short" => "Lade Installer herunter und prüfe Integrität...",
+            "app_update_downloading_long" => {
+                "Lade Update herunter und prüfe Integrität... Die App startet danach automatisch neu."
+            }
+            "app_update_ready" => "Bereit zur automatischen Installation",
+            "app_update_release_notes" => "Release Notes",
+            "app_update_whats_new" => "Neuerungen (Release Notes)",
+            "app_update_no_notes" => {
+                "Für dieses Release wurden keine detaillierten Release Notes hinterlegt."
+            }
+            "app_update_later" => "Später",
+            "app_update_btn" => "Aktualisieren",
+            "app_update_loading_btn" => "Lade...",
+            "app_update_install_btn" => "Aktualisieren & neu starten",
+            "app_update_installing_btn" => "Installiere...",
+            "app_update_uac_cancelled" => "Update abgebrochen oder UAC-Freigabe verweigert.",
             _ => "",
         },
         Language::En => match key {
@@ -141,6 +157,20 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "startup_install_js" => "Downloading JS runtime (Deno) for YouTube...",
             "startup_init" => "Initializing app...",
             "startup_done" => "Installation complete!",
+            "app_update_downloading_short" => "Downloading installer and verifying integrity...",
+            "app_update_downloading_long" => {
+                "Downloading update and verifying integrity... The app will restart automatically afterwards."
+            }
+            "app_update_ready" => "Ready for automatic installation",
+            "app_update_release_notes" => "Release Notes",
+            "app_update_whats_new" => "What's New (Release Notes)",
+            "app_update_no_notes" => "No detailed release notes were provided for this release.",
+            "app_update_later" => "Later",
+            "app_update_btn" => "Update",
+            "app_update_loading_btn" => "Downloading...",
+            "app_update_install_btn" => "Update & Restart",
+            "app_update_installing_btn" => "Installing...",
+            "app_update_uac_cancelled" => "Update cancelled or administrator approval declined.",
             _ => "",
         },
     }
@@ -171,5 +201,26 @@ pub fn tr_update_error(lang: Language, error: &str) -> String {
     match lang {
         Language::De => format!("Aktualisierung fehlgeschlagen!\nFehler: {error}"),
         Language::En => format!("Update failed!\nError: {error}"),
+    }
+}
+
+pub fn tr_app_update_available(lang: Language, version: &str) -> String {
+    match lang {
+        Language::De => format!("Update v{version} verfügbar"),
+        Language::En => format!("Update v{version} available"),
+    }
+}
+
+pub fn tr_app_update_ready_size(lang: Language, size_label: &str) -> String {
+    match lang {
+        Language::De => format!("Bereit zur automatischen Installation ({size_label})"),
+        Language::En => format!("Ready for automatic installation ({size_label})"),
+    }
+}
+
+pub fn tr_app_update_failed(lang: Language, error: &str) -> String {
+    match lang {
+        Language::De => format!("Update fehlgeschlagen: {error}"),
+        Language::En => format!("Update failed: {error}"),
     }
 }

@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{Mutex, Semaphore};
 
+use crate::app_updater::{UpdateReleaseInfo, check_for_update, download_and_verify_installer};
 use crate::i18n::{tr, tr_download_error, tr_fetch_error};
 use crate::metadata::{TrackMeta, fetch_thumbnail_image, process_metadata_and_cover};
 use crate::platform::{configure_background_command, kill_process_tree};
@@ -90,6 +91,8 @@ pub enum ManagerCommand {
     ClearFinished,
     CheckYtdlpUpdate,
     RunYtdlpUpdate,
+    CheckAppUpdate,
+    DownloadAppUpdate(UpdateReleaseInfo),
     PumpQueue,
     Shutdown,
 }
@@ -122,6 +125,9 @@ pub enum ManagerEvent {
         image: Arc<gpui::RenderImage>,
     },
     YtdlpStatusChanged(YtdlpStatus),
+    AppUpdateAvailable(UpdateReleaseInfo),
+    AppUpdateReady(PathBuf),
+    AppUpdateFailed(String),
     Toast(String),
 }
 
@@ -396,6 +402,29 @@ impl DownloadEngineHandle {
                         let tx = event_tx.clone();
                         tokio::spawn(async move {
                             run_ytdlp_update_flow(cl, tx, false).await;
+                        });
+                    }
+                    ManagerCommand::CheckAppUpdate => {
+                        let cl = client.clone();
+                        let tx = event_tx.clone();
+                        tokio::spawn(async move {
+                            if let Ok(Some(release)) = check_for_update(&cl).await {
+                                let _ = tx.send(ManagerEvent::AppUpdateAvailable(release));
+                            }
+                        });
+                    }
+                    ManagerCommand::DownloadAppUpdate(info) => {
+                        let cl = client.clone();
+                        let tx = event_tx.clone();
+                        tokio::spawn(async move {
+                            match download_and_verify_installer(&cl, &info).await {
+                                Ok(path) => {
+                                    let _ = tx.send(ManagerEvent::AppUpdateReady(path));
+                                }
+                                Err(err) => {
+                                    let _ = tx.send(ManagerEvent::AppUpdateFailed(err.to_string()));
+                                }
+                            }
                         });
                     }
                 }

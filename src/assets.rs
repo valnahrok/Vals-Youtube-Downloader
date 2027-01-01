@@ -135,6 +135,10 @@ const ICON_WIN_RESTORE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" view
 
 const ICON_WIN_CLOSE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="none" stroke="black" stroke-width="1.25" stroke-linecap="round"><line x1="2" y1="2" x2="10" y2="10"/><line x1="10" y1="2" x2="2" y2="10"/></svg>"#;
 
+const ICON_SPARKLES: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="black"><path d="M12 2l2.2 6.2L20.5 10l-6.3 1.8L12 18l-2.2-6.2L3.5 10l6.3-1.8L12 2z"/></svg>"#;
+
+const ICON_DOWNLOAD: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 19h16"/></svg>"#;
+
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -158,6 +162,8 @@ impl AssetSource for AppAssets {
             "icons/win-maximize.svg" => Some(ICON_WIN_MAXIMIZE),
             "icons/win-restore.svg" => Some(ICON_WIN_RESTORE),
             "icons/win-close.svg" => Some(ICON_WIN_CLOSE),
+            "icons/sparkles.svg" => Some(ICON_SPARKLES),
+            "icons/download.svg" => Some(ICON_DOWNLOAD),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))

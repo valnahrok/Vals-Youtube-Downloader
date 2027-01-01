@@ -5,6 +5,7 @@ use gpui::{
     div, img, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, rgba, svg,
 };
 
+use crate::app_updater::CURRENT_VERSION;
 use crate::assets::about_icon_image;
 use crate::i18n::{tr, tr_update_error, tr_update_finished};
 use crate::platform::open_url;
@@ -1030,7 +1031,7 @@ fn render_about_tab(lang: Language, theme: &Theme) -> impl IntoElement {
             div()
                 .text_size(px(12.0))
                 .text_color(theme.text_dim)
-                .child("Version 1.0.0"),
+                .child(format!("Version {CURRENT_VERSION}")),
         )
         .child(
             div()

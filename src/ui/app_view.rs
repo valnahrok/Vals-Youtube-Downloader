@@ -4,18 +4,22 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, Bounds, BoxShadow, Context, Corners, Entity, Focusable, FontWeight,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, SharedString,
-    UniformListScrollHandle, Window, WindowControlArea, canvas, div, fill, img, linear_color_stop,
-    linear_gradient, point, prelude::*, pulsating_between, px, relative, rgb, rgba, size, svg,
-    uniform_list,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ScrollHandle,
+    SharedString, UniformListScrollHandle, Window, WindowControlArea, canvas, div, fill, img,
+    linear_color_stop, linear_gradient, point, prelude::*, pulsating_between, px, relative, rgb,
+    rgba, size, svg, uniform_list,
 };
 
+use crate::app_updater::{
+    CURRENT_VERSION, UpdateReleaseInfo, cleanup_stale_update_dirs, format_bytes_mb,
+    launch_silent_installer, localized_release_notes, release_notes_preview,
+};
 use crate::assets::{splash_logo_image, titlebar_icon_image};
 use crate::downloader::{
     DownloadEngineHandle, DownloadItem, DownloadState, ManagerCommand, ManagerEvent,
     is_supported_youtube_url,
 };
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_app_update_available, tr_app_update_failed, tr_app_update_ready_size};
 use crate::platform::{open_file, pick_folder, reveal_in_folder};
 use crate::settings::{
     AppSettings, AudioFormat, Language, ThemeMode, now_unix_secs, save_settings,
@@ -49,6 +53,14 @@ pub struct ValsDownloaderApp {
     toast_seq: u64,
     toast_exiting: bool,
     pub toast_message: Option<String>,
+
+    // App auto-updater state (bottom notify pill + release notes modal)
+    pub update_available: Option<UpdateReleaseInfo>,
+    pub update_banner_dismissed: bool,
+    pub update_notes_open: bool,
+    pub update_downloading: bool,
+    pub update_error: Option<String>,
+    update_notes_scroll_handle: ScrollHandle,
 
     // Native URL input entity
     pub url_input: Entity<TextInput>,
@@ -142,6 +154,24 @@ impl ValsDownloaderApp {
         // Trigger startup bootstrap (yt-dlp + ffmpeg check/install)
         engine.send(ManagerCommand::Bootstrap);
 
+        // Clean up stale app update temp folders from previous sessions
+        cx.background_executor()
+            .spawn(async move {
+                cleanup_stale_update_dirs();
+            })
+            .detach();
+
+        // Check GitHub Releases for a newer app version shortly after launch
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1500))
+                .await;
+            let _ = this.update(cx, |app, _cx| {
+                app.engine.send(ManagerCommand::CheckAppUpdate);
+            });
+        })
+        .detach();
+
         // Safety fallback timeout so splash screen never hangs even if offline/firewalled
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -177,6 +207,12 @@ impl ValsDownloaderApp {
             toast_seq: 0,
             toast_exiting: false,
             toast_message: None,
+            update_available: None,
+            update_banner_dismissed: false,
+            update_notes_open: false,
+            update_downloading: false,
+            update_error: None,
+            update_notes_scroll_handle: ScrollHandle::new(),
             url_input,
             engine,
         }
@@ -367,6 +403,31 @@ impl ValsDownloaderApp {
                     self.persist_settings_if_dirty(cx);
                 }
                 self.ytdlp_status = status;
+                true
+            }
+            ManagerEvent::AppUpdateAvailable(release) => {
+                self.update_available = Some(release);
+                self.update_banner_dismissed = false;
+                true
+            }
+            ManagerEvent::AppUpdateReady(installer_path) => {
+                if launch_silent_installer(&installer_path).is_ok() {
+                    self.shutdown_and_save(cx);
+                    cx.quit();
+                    false
+                } else {
+                    if let Some(parent) = installer_path.parent() {
+                        let _ = std::fs::remove_dir_all(parent);
+                    }
+                    self.update_downloading = false;
+                    self.update_error =
+                        Some(tr("app_update_uac_cancelled", self.settings.language).to_string());
+                    true
+                }
+            }
+            ManagerEvent::AppUpdateFailed(err) => {
+                self.update_downloading = false;
+                self.update_error = Some(tr_app_update_failed(self.settings.language, &err));
                 true
             }
             ManagerEvent::Toast(msg) => {
@@ -778,6 +839,640 @@ impl ValsDownloaderApp {
         self.ytdlp_status.state = YtdlpUpdateState::Updating;
         self.engine.send(ManagerCommand::RunYtdlpUpdate);
         cx.notify();
+    }
+
+    pub fn open_update_notes_modal(&mut self, cx: &mut Context<Self>) {
+        if self.update_available.is_none() {
+            return;
+        }
+        self.update_error = None;
+        self.update_notes_open = true;
+        cx.notify();
+    }
+
+    pub fn close_update_notes_modal(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading {
+            return;
+        }
+        self.update_notes_open = false;
+        cx.notify();
+    }
+
+    pub fn dismiss_update_banner(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading {
+            return;
+        }
+        self.update_banner_dismissed = true;
+        cx.notify();
+    }
+
+    pub fn start_update_install(&mut self, cx: &mut Context<Self>) {
+        if self.update_downloading {
+            return;
+        }
+        let Some(info) = self.update_available.clone() else {
+            return;
+        };
+        self.update_downloading = true;
+        self.update_error = None;
+        self.engine.send(ManagerCommand::DownloadAppUpdate(info));
+        cx.notify();
+    }
+
+    fn render_update_pill(
+        &self,
+        info: &UpdateReleaseInfo,
+        theme: &Theme,
+        mode: ThemeMode,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.settings.language;
+        let downloading = self.update_downloading;
+        let error = self.update_error.as_deref();
+        let preview = release_notes_preview(&info.release_notes, lang);
+        let size_label = format_bytes_mb(info.installer_size);
+        let version_text = tr_app_update_available(lang, &info.version);
+
+        let sub_text = if let Some(err) = error {
+            err.to_string()
+        } else if downloading {
+            tr("app_update_downloading_short", lang).to_string()
+        } else if let Some(line) = preview {
+            if size_label.is_empty() {
+                line
+            } else {
+                format!("{line} • {size_label}")
+            }
+        } else if !size_label.is_empty() {
+            tr_app_update_ready_size(lang, &size_label)
+        } else {
+            tr("app_update_ready", lang).to_string()
+        };
+
+        let mut pill_bg = theme.bg_card_solid;
+        pill_bg.a = 0.98;
+        let accent = theme.accent_cyan;
+        let border_col = if error.is_some() {
+            theme.status_error.opacity(0.85)
+        } else {
+            accent.opacity(0.55)
+        };
+        let shadow_col = if mode == ThemeMode::Light {
+            rgba(0x0f172a28)
+        } else {
+            rgba(0x00000090)
+        };
+        let surface_subtle = theme.surface_subtle;
+        let border_glass = theme.border_glass;
+        let card_hover = theme.bg_card_hover;
+        let text_main = theme.text_main;
+        let text_muted = theme.text_muted;
+        let btn_primary_bg = theme.btn_primary_gradient();
+        let btn_primary_hover_bg = theme.btn_primary_hover_gradient();
+        let btn_primary_border = theme.btn_primary_border();
+
+        div()
+            .absolute()
+            .bottom(px(12.0))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .px(px(20.0))
+            .child(
+                div()
+                    .id("update-bottom-pill")
+                    .occlude()
+                    .w_full()
+                    .max_w(px(660.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(12.0))
+                    .bg(pill_bg)
+                    .border_1()
+                    .border_color(border_col)
+                    .shadow(vec![BoxShadow {
+                        color: shadow_col.into(),
+                        offset: point(px(0.0), px(6.0)),
+                        blur_radius: px(22.0),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    // Sparkles icon badge
+                    .child(
+                        div()
+                            .size(px(30.0))
+                            .flex_shrink_0()
+                            .rounded(px(9.0))
+                            .bg(theme.tab_active_gradient())
+                            .border_1()
+                            .border_color(accent.opacity(0.45))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                svg()
+                                    .path("icons/sparkles.svg")
+                                    .size(px(14.0))
+                                    .text_color(accent),
+                            ),
+                    )
+                    // Version title + single-line preview / status
+                    .child(
+                        div()
+                            .id("update-pill-open-notes")
+                            .flex_1()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_update_notes_modal(cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(12.2))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(text_main)
+                                    .truncate()
+                                    .child(version_text),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(if error.is_some() {
+                                        theme.status_error
+                                    } else {
+                                        text_muted
+                                    })
+                                    .truncate()
+                                    .child(sub_text),
+                            ),
+                    )
+                    // Right action buttons: Release Notes + Update + Dismiss X
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .id("update-pill-notes-btn")
+                                    .px(px(10.0))
+                                    .py(px(5.5))
+                                    .rounded(px(7.0))
+                                    .bg(surface_subtle)
+                                    .border_1()
+                                    .border_color(border_glass)
+                                    .hover(move |s| s.bg(card_hover).border_color(text_muted))
+                                    .active(|s| s.opacity(0.85))
+                                    .cursor_pointer()
+                                    .text_size(px(11.2))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(text_main)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_update_notes_modal(cx);
+                                    }))
+                                    .child(tr("app_update_release_notes", lang)),
+                            )
+                            .child(
+                                div()
+                                    .id("update-pill-install-btn")
+                                    .px(px(11.0))
+                                    .py(px(5.5))
+                                    .rounded(px(7.0))
+                                    .bg(btn_primary_bg)
+                                    .border_1()
+                                    .border_color(btn_primary_border)
+                                    .opacity(if downloading { 0.65 } else { 1.0 })
+                                    .when(!downloading, |d| {
+                                        d.hover(move |s| {
+                                            s.bg(btn_primary_hover_bg).border_color(accent)
+                                        })
+                                        .active(|s| s.opacity(0.85))
+                                        .cursor_pointer()
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.start_update_install(cx);
+                                            }),
+                                        )
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .text_size(px(11.2))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(accent)
+                                    .child(
+                                        svg()
+                                            .path("icons/download.svg")
+                                            .size(px(12.0))
+                                            .text_color(accent),
+                                    )
+                                    .child(if downloading {
+                                        tr("app_update_loading_btn", lang)
+                                    } else {
+                                        tr("app_update_btn", lang)
+                                    }),
+                            )
+                            .when(!downloading, |d| {
+                                d.child(
+                                    div()
+                                        .id("update-pill-dismiss-btn")
+                                        .group("grp-update-dismiss")
+                                        .size(px(24.0))
+                                        .rounded(px(6.0))
+                                        .hover(move |s| s.bg(surface_subtle))
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.dismiss_update_banner(cx);
+                                        }))
+                                        .child(
+                                            svg()
+                                                .path("icons/xmark.svg")
+                                                .size(px(12.0))
+                                                .text_color(text_muted)
+                                                .group_hover("grp-update-dismiss", move |s| {
+                                                    s.text_color(text_main)
+                                                }),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
+    }
+
+    fn render_update_notes_modal(
+        &self,
+        info: &UpdateReleaseInfo,
+        theme: &Theme,
+        mode: ThemeMode,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let lang = self.settings.language;
+        let downloading = self.update_downloading;
+        let size_label = format_bytes_mb(info.installer_size);
+        let has_checksum = info.checksums_url.is_some();
+        let header_title = tr_app_update_available(lang, &info.version);
+        let version_transition = format!("v{CURRENT_VERSION}  →  v{}", info.version);
+        let localized_notes = localized_release_notes(&info.release_notes, lang);
+        let notes_lines: Vec<String> = localized_notes
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+
+        let mut modal_bg = theme.bg_card_solid;
+        modal_bg.a = 1.0;
+        let backdrop_bg = if mode == ThemeMode::Light {
+            rgba(0x0f172a59)
+        } else {
+            rgba(0x00000099)
+        };
+        let accent = theme.accent_cyan;
+        let text_main = theme.text_main;
+        let text_muted = theme.text_muted;
+        let border_glass = theme.border_glass;
+        let surface_subtle = theme.surface_subtle;
+        let card_hover = theme.bg_card_hover;
+        let status_done = theme.status_done;
+        let status_error = theme.status_error;
+        let btn_primary_bg = theme.btn_primary_gradient();
+        let btn_primary_hover_bg = theme.btn_primary_hover_gradient();
+        let btn_primary_border = theme.btn_primary_border();
+
+        div()
+            .id("update-modal-backdrop")
+            .occlude()
+            .absolute()
+            .inset_0()
+            .bg(backdrop_bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(24.0))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.close_update_notes_modal(cx);
+            }))
+            .child(
+                div()
+                    .id("update-modal-dialog")
+                    .w(px(520.0))
+                    .max_w_full()
+                    .p(px(22.0))
+                    .rounded(px(14.0))
+                    .bg(modal_bg)
+                    .border_1()
+                    .border_color(accent.opacity(0.5))
+                    .shadow(vec![BoxShadow {
+                        color: rgba(0x00000080).into(),
+                        offset: point(px(0.0), px(14.0)),
+                        blur_radius: px(36.0),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
+                    .on_click(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.0))
+                    // Header
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .size(px(40.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(10.0))
+                                    .bg(theme.tab_active_gradient())
+                                    .border_1()
+                                    .border_color(accent.opacity(0.45))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        svg()
+                                            .path("icons/sparkles.svg")
+                                            .size(px(18.0))
+                                            .text_color(accent),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(16.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(text_main)
+                                            .truncate()
+                                            .child(header_title),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .flex_wrap()
+                                            .child(
+                                                div()
+                                                    .px(px(8.0))
+                                                    .py(px(2.0))
+                                                    .rounded(px(999.0))
+                                                    .bg(theme.tab_active_gradient())
+                                                    .border_1()
+                                                    .border_color(accent.opacity(0.45))
+                                                    .text_size(px(11.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(accent)
+                                                    .child(version_transition),
+                                            )
+                                            .when(!size_label.is_empty(), |row| {
+                                                row.child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(text_muted)
+                                                        .child(size_label),
+                                                )
+                                            })
+                                            .when(has_checksum, |row| {
+                                                row.child(
+                                                    div()
+                                                        .px(px(7.0))
+                                                        .py(px(2.0))
+                                                        .rounded(px(999.0))
+                                                        .bg(status_done.opacity(0.16))
+                                                        .border_1()
+                                                        .border_color(status_done.opacity(0.45))
+                                                        .text_size(px(10.0))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(status_done)
+                                                        .child("SHA-256"),
+                                                )
+                                            }),
+                                    ),
+                            ),
+                    )
+                    // Scrollable Release Notes Box
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(text_muted)
+                                    .child(tr("app_update_whats_new", lang)),
+                            )
+                            .child(
+                                div()
+                                    .id("update-notes-scroll")
+                                    .track_scroll(&self.update_notes_scroll_handle)
+                                    .w_full()
+                                    .max_h(px(220.0))
+                                    .overflow_y_scroll()
+                                    .p(px(12.0))
+                                    .rounded(px(10.0))
+                                    .bg(theme.bg_input)
+                                    .border_1()
+                                    .border_color(border_glass)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(5.0))
+                                    .child(if notes_lines.is_empty() {
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(text_muted)
+                                            .child(tr("app_update_no_notes", lang))
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(5.0))
+                                            .children(notes_lines.into_iter().map(|line| {
+                                                if let Some(heading) = line
+                                                    .strip_prefix("### ")
+                                                    .or_else(|| line.strip_prefix("## "))
+                                                    .or_else(|| line.strip_prefix("# "))
+                                                {
+                                                    div()
+                                                        .pt(px(3.0))
+                                                        .text_size(px(12.2))
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(text_main)
+                                                        .child(heading.trim().replace("**", ""))
+                                                        .into_any_element()
+                                                } else if let Some(bullet) = line
+                                                    .strip_prefix("- ")
+                                                    .or_else(|| line.strip_prefix("* "))
+                                                    .or_else(|| line.strip_prefix("• "))
+                                                {
+                                                    div()
+                                                        .flex()
+                                                        .items_start()
+                                                        .gap(px(8.0))
+                                                        .child(
+                                                            div()
+                                                                .mt(px(6.0))
+                                                                .size(px(4.5))
+                                                                .flex_shrink_0()
+                                                                .rounded(px(999.0))
+                                                                .bg(accent),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w_0()
+                                                                .text_size(px(12.0))
+                                                                .text_color(text_muted)
+                                                                .child(
+                                                                    bullet
+                                                                        .trim()
+                                                                        .replace("**", "")
+                                                                        .replace('`', ""),
+                                                                ),
+                                                        )
+                                                        .into_any_element()
+                                                } else {
+                                                    div()
+                                                        .text_size(px(12.0))
+                                                        .text_color(text_muted)
+                                                        .child(
+                                                            line.replace("**", "").replace('`', ""),
+                                                        )
+                                                        .into_any_element()
+                                                }
+                                            }))
+                                            .into_any_element()
+                                    }),
+                            ),
+                    )
+                    // Error or Downloading Status
+                    .when_some(self.update_error.clone(), |d, err| {
+                        d.child(
+                            div()
+                                .px(px(12.0))
+                                .py(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(theme.status_error_subtle)
+                                .border_1()
+                                .border_color(status_error.opacity(0.6))
+                                .text_size(px(12.0))
+                                .text_color(status_error)
+                                .child(err),
+                        )
+                    })
+                    .when(downloading, |d| {
+                        d.child(
+                            div()
+                                .px(px(12.0))
+                                .py(px(8.0))
+                                .rounded(px(8.0))
+                                .bg(accent.opacity(0.12))
+                                .border_1()
+                                .border_color(accent.opacity(0.45))
+                                .text_size(px(12.0))
+                                .text_color(accent)
+                                .child(tr("app_update_downloading_long", lang)),
+                        )
+                    })
+                    // Footer Buttons
+                    .child(
+                        div()
+                            .w_full()
+                            .pt(px(2.0))
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("modal-update-later")
+                                    .px(px(14.0))
+                                    .py(px(7.5))
+                                    .rounded(px(7.0))
+                                    .bg(surface_subtle)
+                                    .border_1()
+                                    .border_color(border_glass)
+                                    .opacity(if downloading { 0.5 } else { 1.0 })
+                                    .when(!downloading, |b| {
+                                        b.hover(move |s| s.bg(card_hover).border_color(text_muted))
+                                            .active(|s| s.opacity(0.85))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.close_update_notes_modal(cx);
+                                            }))
+                                    })
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(text_main)
+                                    .child(tr("app_update_later", lang)),
+                            )
+                            .child(
+                                div()
+                                    .id("modal-update-install")
+                                    .px(px(16.0))
+                                    .py(px(7.5))
+                                    .rounded(px(7.0))
+                                    .bg(btn_primary_bg)
+                                    .border_1()
+                                    .border_color(btn_primary_border)
+                                    .opacity(if downloading { 0.65 } else { 1.0 })
+                                    .when(!downloading, |b| {
+                                        b.hover(move |s| {
+                                            s.bg(btn_primary_hover_bg).border_color(accent)
+                                        })
+                                        .active(|s| s.opacity(0.85))
+                                        .cursor_pointer()
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.start_update_install(cx);
+                                            }),
+                                        )
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(accent)
+                                    .child(
+                                        svg()
+                                            .path("icons/download.svg")
+                                            .size(px(13.0))
+                                            .text_color(accent),
+                                    )
+                                    .child(if downloading {
+                                        tr("app_update_installing_btn", lang)
+                                    } else {
+                                        tr("app_update_install_btn", lang)
+                                    }),
+                            ),
+                    ),
+            )
     }
 
     fn render_splash_overlay(&self) -> impl IntoElement {
@@ -1498,6 +2193,16 @@ impl Render for ValsDownloaderApp {
                 );
         }
 
+        // 4. Bottom-Edge Update Notification Pill (placed cleanly at bottom, adapted to all 3 themes)
+        if !self.is_app_loading
+            && !self.update_banner_dismissed
+            && !self.update_notes_open
+            && self.settings_draft.is_none()
+            && let Some(ref info) = self.update_available
+        {
+            root = root.child(self.render_update_pill(info, &theme, active_mode, cx));
+        }
+
         // 5. Top-Sliding Floating Toast Notification (smooth slide in from top & back out)
         if let Some(ref msg) = self.toast_message {
             let toast_seq = self.toast_seq;
@@ -1562,7 +2267,14 @@ impl Render for ValsDownloaderApp {
             );
         }
 
-        // 6. Startup Splash Screen Overlay
+        // 6. Update Release Notes Modal Overlay
+        if self.update_notes_open
+            && let Some(ref info) = self.update_available
+        {
+            root = root.child(self.render_update_notes_modal(info, &theme, active_mode, cx));
+        }
+
+        // 7. Startup Splash Screen Overlay
         if self.is_app_loading {
             root = root.child(self.render_splash_overlay());
         }

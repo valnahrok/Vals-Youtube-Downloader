@@ -67,7 +67,7 @@ Even though it was vibecoded end-to-end, it wasn't thrown together carelessly:
 
 ### Windows Installer (Recommended)
 
-1. Download **`VYTD_<version>_x64.exe`** (e.g. `VYTD_1.0.6_x64.exe`) from the [Releases](../../releases) page.
+1. Download **`VYTD_<version>_x64.exe`** (e.g. `VYTD_1.0.7_x64.exe`) from the [Releases](../../releases) page.
 2. Run the Inno Setup 6 installer (automatically matches your Windows language: German or English).
 3. Launch **Val's YouTube Downloader** — on first startup, `yt-dlp`, `FFmpeg`, and `Deno` are fetched automatically.
 

@@ -12,7 +12,10 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::app_updater::{UpdateReleaseInfo, check_for_update, download_and_verify_installer};
+use crate::app_updater::{
+    CachedReleaseNote, UpdateReleaseInfo, check_for_update, download_and_verify_installer,
+    fetch_recent_releases,
+};
 use crate::i18n::{tr, tr_download_error, tr_fetch_error};
 use crate::metadata::{TrackMeta, fetch_thumbnail_image, process_metadata_and_cover};
 use crate::platform::{configure_background_command, kill_process_tree};
@@ -91,7 +94,7 @@ pub enum ManagerCommand {
     ClearFinished,
     CheckYtdlpUpdate,
     RunYtdlpUpdate,
-    CheckAppUpdate,
+    CheckAppUpdate { manual: bool },
     DownloadAppUpdate(UpdateReleaseInfo),
     PumpQueue,
     Shutdown,
@@ -125,7 +128,12 @@ pub enum ManagerEvent {
         image: Arc<gpui::RenderImage>,
     },
     YtdlpStatusChanged(YtdlpStatus),
-    AppUpdateAvailable(UpdateReleaseInfo),
+    AppUpdateCheckCompleted {
+        release: Option<UpdateReleaseInfo>,
+        patchnotes: Option<Vec<CachedReleaseNote>>,
+        manual: bool,
+        error: Option<String>,
+    },
     AppUpdateReady(PathBuf),
     AppUpdateFailed(String),
     Toast(String),
@@ -404,13 +412,26 @@ impl DownloadEngineHandle {
                             run_ytdlp_update_flow(cl, tx, false).await;
                         });
                     }
-                    ManagerCommand::CheckAppUpdate => {
+                    ManagerCommand::CheckAppUpdate { manual } => {
                         let cl = client.clone();
                         let tx = event_tx.clone();
                         tokio::spawn(async move {
-                            if let Ok(Some(release)) = check_for_update(&cl).await {
-                                let _ = tx.send(ManagerEvent::AppUpdateAvailable(release));
-                            }
+                            let (update_res, notes_res) = futures_util::future::join(
+                                check_for_update(&cl),
+                                fetch_recent_releases(&cl),
+                            )
+                            .await;
+                            let patchnotes = notes_res.ok().filter(|v| !v.is_empty());
+                            let (release, error) = match update_res {
+                                Ok(rel) => (rel, None),
+                                Err(err) => (None, Some(err.to_string())),
+                            };
+                            let _ = tx.send(ManagerEvent::AppUpdateCheckCompleted {
+                                release,
+                                patchnotes,
+                                manual,
+                                error,
+                            });
                         });
                     }
                     ManagerCommand::DownloadAppUpdate(info) => {

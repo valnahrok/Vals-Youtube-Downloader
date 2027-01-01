@@ -5,15 +5,17 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
 use reqwest::{Client, Response, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncWriteExt, BufWriter};
 
-use crate::settings::Language;
+use crate::settings::{Language, app_data_dir};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/valnahrok/Vals-Youtube-Downloader/releases/latest";
+const GITHUB_RELEASES_LIST_URL: &str =
+    "https://api.github.com/repos/valnahrok/Vals-Youtube-Downloader/releases?per_page=10";
 const UPDATE_USER_AGENT: &str = concat!("VYTD/", env!("CARGO_PKG_VERSION"));
 const MAX_RELEASE_JSON_BYTES: usize = 512 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
@@ -21,6 +23,16 @@ const MAX_INSTALLER_BYTES: u64 = 128 * 1024 * 1024;
 const MIN_INSTALLER_BYTES: u64 = 1024;
 const IO_BUF_CAPACITY: usize = 64 * 1024;
 const TEMP_DIR_PREFIX: &str = "vytd-update-";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CachedReleaseNote {
+    pub tag_name: String,
+    pub name: String,
+    #[serde(default)]
+    pub published_at: String,
+    #[serde(default)]
+    pub body: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReleaseInfo {
@@ -35,6 +47,10 @@ pub struct UpdateReleaseInfo {
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
     #[serde(default)]
     body: Option<String>,
     #[serde(default)]
@@ -290,6 +306,114 @@ pub fn release_notes_preview(notes: &str, lang: Language) -> Option<String> {
         }
     }
     fallback_heading
+}
+
+fn format_release_date(raw: Option<&str>) -> String {
+    raw.and_then(|s| s.get(..10))
+        .filter(|d| d.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+        .map_or_else(String::new, str::to_string)
+}
+
+pub fn patchnotes_file() -> PathBuf {
+    app_data_dir().join("patchnotes.json")
+}
+
+/// Built-in fallback entry for the currently installed build when running offline before the first sync.
+pub fn builtin_current_patchnote() -> CachedReleaseNote {
+    CachedReleaseNote {
+        tag_name: format!("v{CURRENT_VERSION}"),
+        name: format!("Val's YouTube Downloader v{CURRENT_VERSION}"),
+        published_at: String::new(),
+        body: concat!(
+            "## Deutsch\n",
+            "- Eingebauter Silent-Auto-Updater mit GitHub-Release-Prüfung, SHA-256-Verifizierung und automatischem Neustart\n",
+            "- Update-Benachrichtigung am unteren Fensterrand sowie eigener Update-Tab mit gespeicherten Patchnotes in den Optionen\n",
+            "- Versions-Pill in der Titlebar und nahtloser Übergang in den Header\n\n",
+            "## English\n",
+            "- Built-in silent auto-updater with GitHub Releases check, SHA-256 verification, and automatic restart\n",
+            "- Bottom-edge update notification pill and dedicated Update tab with saved patch notes in Options\n",
+            "- Version pill in the titlebar and seamless borderless transition into the header"
+        )
+        .to_string(),
+    }
+}
+
+/// Loads cached release patch notes from `%APPDATA%\ValsYoutubeDownloader\patchnotes.json`.
+/// Falls back to the built-in entry for the installed version if no cache file exists yet.
+pub fn load_cached_patchnotes() -> Vec<CachedReleaseNote> {
+    let file = patchnotes_file();
+    if let Ok(raw) = fs::read_to_string(&file)
+        && let Ok(parsed) = serde_json::from_str::<Vec<CachedReleaseNote>>(&raw)
+        && !parsed.is_empty()
+    {
+        return parsed;
+    }
+    vec![builtin_current_patchnote()]
+}
+
+/// Atomically persists cached release patch notes to `%APPDATA%\ValsYoutubeDownloader\patchnotes.json`.
+pub fn save_cached_patchnotes(notes: &[CachedReleaseNote]) -> std::io::Result<()> {
+    let dir = app_data_dir();
+    fs::create_dir_all(&dir)?;
+    let file = patchnotes_file();
+    let tmp = dir.join("patchnotes.json.tmp");
+    let json = serde_json::to_string_pretty(notes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    fs::write(&tmp, &json)?;
+    if fs::rename(&tmp, &file).is_err() {
+        fs::write(&file, &json)?;
+        let _ = fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
+/// Fetches recent stable GitHub Releases (up to 10) for the persistent Patchnotes history.
+pub async fn fetch_recent_releases(client: &Client) -> Result<Vec<CachedReleaseNote>> {
+    let resp = client
+        .get(GITHUB_RELEASES_LIST_URL)
+        .header("User-Agent", UPDATE_USER_AGENT)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .context("Failed to fetch GitHub releases list")?;
+
+    if !resp.status().is_success() || !is_trusted_github_api_url(resp.url().as_str()) {
+        return Err(anyhow!("GitHub releases returned HTTP {}", resp.status()));
+    }
+
+    let bytes = read_bounded_response(resp, MAX_RELEASE_JSON_BYTES).await?;
+    let releases: Vec<GitHubRelease> =
+        serde_json::from_slice(&bytes).context("Invalid GitHub releases payload")?;
+
+    Ok(extract_cached_patchnotes(releases))
+}
+
+fn extract_cached_patchnotes(releases: Vec<GitHubRelease>) -> Vec<CachedReleaseNote> {
+    releases
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .filter_map(|r| {
+            let body = sanitize_release_notes(r.body);
+            if body.is_empty() && parse_semver(&r.tag_name).is_none() {
+                return None;
+            }
+            let title = r
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| r.tag_name.clone(), str::to_string);
+            Some(CachedReleaseNote {
+                tag_name: r.tag_name,
+                name: title,
+                published_at: format_release_date(r.published_at.as_deref()),
+                body,
+            })
+        })
+        .take(10)
+        .collect()
 }
 
 /// Checks GitHub Releases for a newer stable version with a `VYTD_<version>_x64.exe` asset.
@@ -886,6 +1010,8 @@ mod tests {
 
         let rel = GitHubRelease {
             tag_name: "v1.1.0".to_string(),
+            name: Some("Val's YouTube Downloader v1.1.0".to_string()),
+            published_at: Some("2027-01-01T12:00:00Z".to_string()),
             body: Some("## What's New\r\n- **Silent** `Auto-Update`\r\n- Performance boost".to_string()),
             draft: false,
             prerelease: false,
@@ -950,5 +1076,42 @@ mod tests {
         assert!(!d1.exists());
         assert!(d2.exists());
         let _ = fs::remove_dir_all(&d2);
+    }
+
+    #[test]
+    fn extracts_and_filters_cached_patchnotes_from_releases() {
+        let releases = vec![
+            GitHubRelease {
+                tag_name: "v1.0.6".to_string(),
+                name: Some("Val's YouTube Downloader v1.0.6".to_string()),
+                published_at: Some("2027-01-01T00:40:53Z".to_string()),
+                body: Some("## Deutsch\n- Neu\n\n## English\n- New".to_string()),
+                draft: false,
+                prerelease: false,
+                assets: vec![],
+            },
+            GitHubRelease {
+                tag_name: "v1.0.7-beta".to_string(),
+                name: Some("Beta".to_string()),
+                published_at: Some("2027-01-02T00:00:00Z".to_string()),
+                body: Some("Prerelease".to_string()),
+                draft: false,
+                prerelease: true,
+                assets: vec![],
+            },
+            GitHubRelease {
+                tag_name: "release".to_string(),
+                name: Some("Legacy".to_string()),
+                published_at: Some("2026-12-30T20:34:24Z".to_string()),
+                body: None,
+                draft: false,
+                prerelease: false,
+                assets: vec![],
+            },
+        ];
+        let notes = extract_cached_patchnotes(releases);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].tag_name, "v1.0.6");
+        assert_eq!(notes[0].published_at, "2027-01-01");
     }
 }

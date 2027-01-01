@@ -10,7 +10,10 @@ use gpui::{
     uniform_list,
 };
 
-use crate::app_updater::{CURRENT_VERSION, cleanup_stale_update_dirs, launch_silent_installer};
+use crate::app_updater::{
+    CURRENT_VERSION, cleanup_stale_update_dirs, launch_silent_installer, load_cached_patchnotes,
+    save_cached_patchnotes,
+};
 use crate::assets::{splash_logo_image, titlebar_icon_image};
 use crate::downloader::{
     DownloadEngineHandle, DownloadItem, DownloadState, ManagerCommand, ManagerEvent,
@@ -25,7 +28,9 @@ use crate::theme::Theme;
 use crate::ui::download_row::render_download_row;
 use crate::ui::settings_view::{OpenDropdown, SettingsDraft, SettingsTab, render_settings_view};
 use crate::ui::text_input::{TextInput, TextInputEvent};
-use crate::ui::update_view::{AppUpdateState, render_update_notes_modal, render_update_pill};
+use crate::ui::update_view::{
+    AppUpdateCheckState, AppUpdateState, render_update_notes_modal, render_update_pill,
+};
 use crate::updater::{YtdlpStatus, YtdlpUpdateState};
 
 pub struct ValsDownloaderApp {
@@ -147,20 +152,32 @@ impl ValsDownloaderApp {
         // Trigger startup bootstrap (yt-dlp + ffmpeg check/install)
         engine.send(ManagerCommand::Bootstrap);
 
-        // Clean up stale app update temp folders from previous sessions
-        cx.background_executor()
-            .spawn(async move {
-                cleanup_stale_update_dirs();
-            })
-            .detach();
+        // Clean up stale app update temp folders & preload cached patch notes from disk
+        cx.spawn(async move |this, cx| {
+            let cached_notes = cx
+                .background_executor()
+                .spawn(async move {
+                    cleanup_stale_update_dirs();
+                    load_cached_patchnotes()
+                })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                if !cached_notes.is_empty() && app.app_update.patchnotes != cached_notes {
+                    app.app_update.patchnotes = cached_notes;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
 
-        // Check GitHub Releases for a newer app version shortly after launch
+        // Check GitHub Releases for a newer app version & refresh patch notes shortly after launch
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
                 .await;
             let _ = this.update(cx, |app, _cx| {
-                app.engine.send(ManagerCommand::CheckAppUpdate);
+                app.engine
+                    .send(ManagerCommand::CheckAppUpdate { manual: false });
             });
         })
         .detach();
@@ -393,13 +410,52 @@ impl ValsDownloaderApp {
                 self.ytdlp_status = status;
                 true
             }
-            ManagerEvent::AppUpdateAvailable(release) => {
+            ManagerEvent::AppUpdateCheckCompleted {
+                release,
+                patchnotes,
+                manual,
+                error,
+            } => {
+                let changed = if let Some(notes) = patchnotes
+                    && !notes.is_empty()
+                    && self.app_update.patchnotes != notes
+                {
+                    self.app_update.patchnotes.clone_from(&notes);
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = save_cached_patchnotes(&notes);
+                        })
+                        .detach();
+                    true
+                } else {
+                    false
+                };
+
                 if self.app_update.downloading {
-                    return false;
+                    return changed;
                 }
-                self.app_update.release = Some(release);
-                self.app_update.banner_dismissed = false;
-                true
+
+                if let Some(rel) = release {
+                    self.app_update.release = Some(rel);
+                    self.app_update.banner_dismissed = false;
+                    self.app_update.check_state = AppUpdateCheckState::UpdateAvailable;
+                    self.app_update.error = None;
+                    return true;
+                }
+
+                if manual {
+                    self.app_update.check_state = if let Some(err) = error {
+                        AppUpdateCheckState::Error(tr_app_update_failed(
+                            self.settings.language,
+                            &err,
+                        ))
+                    } else {
+                        AppUpdateCheckState::UpToDate
+                    };
+                    return true;
+                }
+
+                changed
             }
             ManagerEvent::AppUpdateReady(installer_path) => {
                 if launch_silent_installer(&installer_path).is_ok() {
@@ -834,6 +890,19 @@ impl ValsDownloaderApp {
     pub fn run_ytdlp_update(&mut self, cx: &mut Context<Self>) {
         self.ytdlp_status.state = YtdlpUpdateState::Updating;
         self.engine.send(ManagerCommand::RunYtdlpUpdate);
+        cx.notify();
+    }
+
+    pub fn check_app_update_manual(&mut self, cx: &mut Context<Self>) {
+        if self.app_update.downloading
+            || self.app_update.check_state == AppUpdateCheckState::Checking
+        {
+            return;
+        }
+        self.app_update.check_state = AppUpdateCheckState::Checking;
+        self.app_update.error = None;
+        self.engine
+            .send(ManagerCommand::CheckAppUpdate { manual: true });
         cx.notify();
     }
 
@@ -1471,7 +1540,13 @@ impl Render for ValsDownloaderApp {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .child(render_settings_view(draft, &self.ytdlp_status, &theme, cx)),
+                    .child(render_settings_view(
+                        draft,
+                        &self.ytdlp_status,
+                        &self.app_update,
+                        &theme,
+                        cx,
+                    )),
             );
         } else {
             root = root

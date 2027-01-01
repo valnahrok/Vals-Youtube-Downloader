@@ -4,21 +4,33 @@ use gpui::{
 };
 
 use crate::app_updater::{
-    CURRENT_VERSION, UpdateReleaseInfo, format_bytes_mb, localized_release_notes,
-    release_notes_preview, strip_inline_markdown,
+    CURRENT_VERSION, CachedReleaseNote, UpdateReleaseInfo, builtin_current_patchnote,
+    format_bytes_mb, localized_release_notes, release_notes_preview, strip_inline_markdown,
 };
 use crate::i18n::{tr, tr_app_update_available, tr_app_update_ready_size};
 use crate::settings::{Language, ThemeMode};
 use crate::theme::Theme;
 use crate::ui::app_view::ValsDownloaderApp;
 
-/// Encapsulates all UI state for the in-app auto-updater pill and release notes modal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppUpdateCheckState {
+    Idle,
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    Error(String),
+}
+
+/// Encapsulates all UI state for the in-app auto-updater pill, release notes modal,
+/// and the Options Update tab (including cached patch notes history).
 pub struct AppUpdateState {
     pub release: Option<UpdateReleaseInfo>,
     pub banner_dismissed: bool,
     pub notes_open: bool,
     pub downloading: bool,
     pub error: Option<String>,
+    pub check_state: AppUpdateCheckState,
+    pub patchnotes: Vec<CachedReleaseNote>,
     pub notes_scroll_handle: ScrollHandle,
 }
 
@@ -30,6 +42,8 @@ impl AppUpdateState {
             notes_open: false,
             downloading: false,
             error: None,
+            check_state: AppUpdateCheckState::Idle,
+            patchnotes: vec![builtin_current_patchnote()],
             notes_scroll_handle: ScrollHandle::new(),
         }
     }
@@ -49,7 +63,7 @@ impl AppUpdateState {
     }
 }
 
-fn render_markdown_note_line(
+pub fn render_markdown_note_line(
     line: &str,
     accent: gpui::Hsla,
     text_main: gpui::Hsla,

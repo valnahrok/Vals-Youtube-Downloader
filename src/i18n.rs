@@ -29,6 +29,7 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "tab_general" => "Allgemein",
             "tab_themes" => "Themes",
             "tab_ytdlp" => "YT-DLP",
+            "tab_update" => "Update",
             "tab_about" => "Info",
             "themes_desc" => {
                 "Wähle das Erscheinungsbild der App. Änderungen werden sofort als Vorschau angezeigt."
@@ -86,6 +87,15 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "app_update_install_btn" => "Aktualisieren & neu starten",
             "app_update_installing_btn" => "Installiere...",
             "app_update_uac_cancelled" => "Update abgebrochen oder UAC-Freigabe verweigert.",
+            "app_update_tab_title" => "App-Aktualisierung",
+            "app_update_tab_desc" => {
+                "Prüfe auf neue Versionen von Val's YouTube Downloader und sieh dir die gespeicherten Patchnotes an."
+            }
+            "app_update_check_btn" => "Nach Updates suchen",
+            "app_update_checking" => "Prüfe auf App-Updates...",
+            "app_update_patchnotes_title" => "Gespeicherte Patchnotes",
+            "app_update_badge_current" => "Aktuell",
+            "app_update_badge_new" => "Neu",
             _ => "",
         },
         Language::En => match key {
@@ -115,6 +125,7 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "tab_general" => "General",
             "tab_themes" => "Themes",
             "tab_ytdlp" => "YT-DLP",
+            "tab_update" | "update_btn" => "Update",
             "tab_about" => "About",
             "themes_desc" => "Choose the app's appearance. Changes are previewed immediately.",
             "update_ytdlp_title" => "yt-dlp Update",
@@ -124,7 +135,6 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "theme_light_card" => "Light (Classic)",
             "theme_dark_card" => "Dark (Charcoal)",
             "theme_dark_blue_card" => "Dark Blue (Indigo)",
-            "update_btn" => "Update",
             "check_btn" => "Check",
             "installed_lbl" => "Installed:",
             "update_checking" => "Checking for updates...",
@@ -169,6 +179,15 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "app_update_install_btn" => "Update & Restart",
             "app_update_installing_btn" => "Installing...",
             "app_update_uac_cancelled" => "Update cancelled or administrator approval declined.",
+            "app_update_tab_title" => "App Update",
+            "app_update_tab_desc" => {
+                "Check for new versions of Val's YouTube Downloader and view saved patch notes."
+            }
+            "app_update_check_btn" => "Check for Updates",
+            "app_update_checking" => "Checking for app updates...",
+            "app_update_patchnotes_title" => "Saved Patch Notes",
+            "app_update_badge_current" => "Current",
+            "app_update_badge_new" => "New",
             _ => "",
         },
     }
@@ -220,5 +239,12 @@ pub fn tr_app_update_failed(lang: Language, error: &str) -> String {
     match lang {
         Language::De => format!("Update fehlgeschlagen: {error}"),
         Language::En => format!("Update failed: {error}"),
+    }
+}
+
+pub fn tr_app_update_up_to_date(lang: Language, version: &str) -> String {
+    match lang {
+        Language::De => format!("Val's YouTube Downloader ist aktuell (v{version})."),
+        Language::En => format!("Val's YouTube Downloader is up to date (v{version})."),
     }
 }

@@ -10,16 +10,13 @@ use gpui::{
     uniform_list,
 };
 
-use crate::app_updater::{
-    CURRENT_VERSION, cleanup_stale_update_dirs, launch_silent_installer, load_cached_patchnotes,
-    save_cached_patchnotes,
-};
+use crate::app_updater::{CURRENT_VERSION, cleanup_stale_update_dirs, launch_silent_installer};
 use crate::assets::{splash_logo_image, titlebar_icon_image};
 use crate::downloader::{
     DownloadEngineHandle, DownloadItem, DownloadState, ManagerCommand, ManagerEvent,
     is_supported_youtube_url,
 };
-use crate::i18n::{tr, tr_app_update_failed};
+use crate::i18n::{t, tr_app_update_failed};
 use crate::platform::{open_file, pick_folder, reveal_in_folder};
 use crate::settings::{
     AppSettings, AudioFormat, Language, ThemeMode, now_unix_secs, save_settings,
@@ -46,7 +43,7 @@ pub struct ValsDownloaderApp {
     // Startup splash screen state
     pub is_app_loading: bool,
     pub startup_progress: f32,
-    pub startup_status: String,
+    pub startup_status: SharedString,
 
     // Inline settings view state
     pub settings_draft: Option<SettingsDraft>,
@@ -55,7 +52,7 @@ pub struct ValsDownloaderApp {
     // Floating toast notification
     toast_seq: u64,
     toast_exiting: bool,
-    pub toast_message: Option<String>,
+    pub toast_message: Option<SharedString>,
 
     // App auto-updater state (bottom notify pill + release notes modal)
     pub app_update: AppUpdateState,
@@ -73,7 +70,7 @@ impl ValsDownloaderApp {
         let lang = settings.language;
         let url_input = cx.new(|cx| {
             TextInput::new(
-                tr("paste_placeholder", lang),
+                t(lang).main_paste_placeholder,
                 theme.text_main,
                 theme.text_dim,
                 theme.accent_cyan,
@@ -152,25 +149,14 @@ impl ValsDownloaderApp {
         // Trigger startup bootstrap (yt-dlp + ffmpeg check/install)
         engine.send(ManagerCommand::Bootstrap);
 
-        // Clean up stale app update temp folders & preload cached patch notes from disk
-        cx.spawn(async move |this, cx| {
-            let cached_notes = cx
-                .background_executor()
-                .spawn(async move {
-                    cleanup_stale_update_dirs();
-                    load_cached_patchnotes()
-                })
-                .await;
-            let _ = this.update(cx, |app, cx| {
-                if !cached_notes.is_empty() && app.app_update.patchnotes != cached_notes {
-                    app.app_update.patchnotes = cached_notes;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        // Clean up any leftover app update staging directories from earlier sessions
+        cx.background_executor()
+            .spawn(async move {
+                cleanup_stale_update_dirs();
+            })
+            .detach();
 
-        // Check GitHub Releases for a newer app version & refresh patch notes shortly after launch
+        // Check GitHub Releases for a newer app version shortly after launch
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(1500))
@@ -196,7 +182,7 @@ impl ValsDownloaderApp {
         })
         .detach();
 
-        let startup_status = tr("loading_details", lang).to_string();
+        let startup_status = SharedString::new_static(t(lang).state_loading_details);
 
         let last_saved_settings = settings.clone();
 
@@ -264,7 +250,7 @@ impl ValsDownloaderApp {
         let lang = self.settings.language;
         self.url_input.update(cx, |input, cx| {
             input.update_appearance(
-                tr("paste_placeholder", lang),
+                t(lang).main_paste_placeholder,
                 theme.text_main,
                 theme.text_dim,
                 theme.accent_cyan,
@@ -412,27 +398,11 @@ impl ValsDownloaderApp {
             }
             ManagerEvent::AppUpdateCheckCompleted {
                 release,
-                patchnotes,
                 manual,
                 error,
             } => {
-                let changed = if let Some(notes) = patchnotes
-                    && !notes.is_empty()
-                    && self.app_update.patchnotes != notes
-                {
-                    self.app_update.patchnotes.clone_from(&notes);
-                    cx.background_executor()
-                        .spawn(async move {
-                            let _ = save_cached_patchnotes(&notes);
-                        })
-                        .detach();
-                    true
-                } else {
-                    false
-                };
-
                 if self.app_update.downloading {
-                    return changed;
+                    return false;
                 }
 
                 if let Some(rel) = release {
@@ -463,7 +433,7 @@ impl ValsDownloaderApp {
                     return true;
                 }
 
-                changed
+                false
             }
             ManagerEvent::AppUpdateReady(installer_path) => {
                 if launch_silent_installer(&installer_path).is_ok() {
@@ -481,7 +451,7 @@ impl ValsDownloaderApp {
                     }
                     self.app_update.downloading = false;
                     self.app_update.error =
-                        Some(tr("app_update_uac_cancelled", self.settings.language).to_string());
+                        Some(t(self.settings.language).updater_uac_cancelled.to_string());
                     true
                 }
             }
@@ -497,7 +467,7 @@ impl ValsDownloaderApp {
         }
     }
 
-    pub fn show_toast(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+    pub fn show_toast(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast_seq += 1;
         let seq = self.toast_seq;
         self.toast_message = Some(message.into());
@@ -701,7 +671,7 @@ impl ValsDownloaderApp {
                 .await;
             if !ok {
                 let _ = this.update(cx, |app, cx| {
-                    app.show_toast(tr("toast_file_open_failed", lang), cx);
+                    app.show_toast(t(lang).toast_file_open_failed, cx);
                 });
             }
         })
@@ -725,7 +695,7 @@ impl ValsDownloaderApp {
                 .await;
             if !ok {
                 let _ = this.update(cx, |app, cx| {
-                    app.show_toast(tr("toast_folder_open_failed", lang), cx);
+                    app.show_toast(t(lang).toast_folder_open_failed, cx);
                 });
             }
         })
@@ -778,7 +748,7 @@ impl ValsDownloaderApp {
             }
             self.sync_url_input_appearance(cx);
 
-            let msg = tr("toast_settings_saved", self.settings.language);
+            let msg = t(self.settings.language).toast_settings_saved;
             self.show_toast(msg, cx);
         }
     }
@@ -864,7 +834,9 @@ impl ValsDownloaderApp {
     pub fn pick_download_directory(&self, cx: &Context<Self>) {
         let (title, initial) = if let Some(ref draft) = self.settings_draft {
             (
-                tr("folder_select_title", draft.settings.language).to_string(),
+                t(draft.settings.language)
+                    .settings_folder_select_title
+                    .to_string(),
                 draft.settings.download_dir.clone(),
             )
         } else {
@@ -950,6 +922,347 @@ impl ValsDownloaderApp {
         self.app_update.error = None;
         self.engine.send(ManagerCommand::DownloadAppUpdate(info));
         cx.notify();
+    }
+
+    /// Renders the custom Windows 11 titlebar with app icon, version pill, inline Options toggle,
+    /// and native hit-tested window controls (minimize, maximize/Snap Layouts, close).
+    fn render_titlebar(
+        &self,
+        is_maximized: bool,
+        lang: Language,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let strings = t(lang);
+        let settings_open = self.settings_draft.is_some();
+        let accent_cyan = theme.accent_cyan;
+        let surface_subtle = theme.surface_subtle;
+        let text_main = theme.text_main;
+        let text_muted = theme.text_muted;
+        let border_glass = theme.border_glass;
+        let btn_primary_bg = theme.btn_primary_gradient();
+        let btn_secondary_hover_bg = theme.btn_secondary_hover_gradient();
+
+        div()
+            .w_full()
+            .h(px(38.0))
+            .flex_shrink_0()
+            .bg(theme.bg_card)
+            .flex()
+            .items_center()
+            // Draggable title region (native HTCAPTION drag, Aero Snap, double-click maximize)
+            .child(
+                div()
+                    .id("custom-titlebar-drag")
+                    .flex_1()
+                    .h_full()
+                    .pl(px(14.0))
+                    .pr(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(titlebar_icon_image().map_or_else(
+                        || {
+                            img("icon.png")
+                                .size(px(18.0))
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element()
+                        },
+                        |icon| {
+                            img(icon)
+                                .size(px(18.0))
+                                .object_fit(ObjectFit::Contain)
+                                .into_any_element()
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(12.2))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(text_main)
+                            .truncate()
+                            .child(strings.app_title),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .px(px(6.5))
+                            .py(px(2.0))
+                            .rounded(px(999.0))
+                            .bg(surface_subtle)
+                            .border_1()
+                            .border_color(border_glass)
+                            .text_size(px(9.5))
+                            .line_height(relative(1.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(text_muted)
+                            .child(format!("v{CURRENT_VERSION}")),
+                    ),
+            )
+            // Right cluster: Options button | Spacer | Minimize / Maximize / Close
+            .child(
+                div()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .id("btn-open-settings")
+                            .group("titlebar-settings")
+                            .size(px(26.0))
+                            .mt(px(1.0))
+                            .rounded(px(6.0))
+                            .bg(if settings_open {
+                                btn_primary_bg
+                            } else {
+                                rgba(0x00000000).into()
+                            })
+                            .border_1()
+                            .border_color(if settings_open {
+                                accent_cyan.opacity(0.65)
+                            } else {
+                                rgba(0x00000000).into()
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| {
+                                s.bg(btn_secondary_hover_bg)
+                                    .border_color(accent_cyan.opacity(0.6))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_settings_view(cx);
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/gear.svg")
+                                    .size(px(14.0))
+                                    .text_color(if settings_open {
+                                        accent_cyan
+                                    } else {
+                                        text_muted
+                                    })
+                                    .group_hover("titlebar-settings", move |s| {
+                                        s.text_color(accent_cyan)
+                                    }),
+                            ),
+                    )
+                    // Vertical spacer separating Options from Window Controls
+                    .child(div().w(px(1.0)).h(px(16.0)).mx(px(8.0)).bg(border_glass))
+                    // Minimize
+                    .child(
+                        div()
+                            .id("btn-win-min")
+                            .group("win-min")
+                            .w(px(42.0))
+                            .h_full()
+                            .window_control_area(WindowControlArea::Min)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(surface_subtle))
+                            .child(
+                                svg()
+                                    .path("icons/win-minimize.svg")
+                                    .size(px(11.0))
+                                    .text_color(text_muted)
+                                    .group_hover("win-min", move |s| s.text_color(text_main)),
+                            ),
+                    )
+                    // Maximize / Restore (enables native Windows 11 Snap Layouts)
+                    .child(
+                        div()
+                            .id("btn-win-max")
+                            .group("win-max")
+                            .w(px(42.0))
+                            .h_full()
+                            .window_control_area(WindowControlArea::Max)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(surface_subtle))
+                            .child(
+                                svg()
+                                    .path(if is_maximized {
+                                        "icons/win-restore.svg"
+                                    } else {
+                                        "icons/win-maximize.svg"
+                                    })
+                                    .size(px(11.0))
+                                    .text_color(text_muted)
+                                    .group_hover("win-max", move |s| s.text_color(text_main)),
+                            ),
+                    )
+                    // Close
+                    .child(
+                        div()
+                            .id("btn-win-close")
+                            .group("win-close")
+                            .w(px(44.0))
+                            .h_full()
+                            .window_control_area(WindowControlArea::Close)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(rgb(0xe81123)))
+                            .child(
+                                svg()
+                                    .path("icons/win-close.svg")
+                                    .size(px(11.0))
+                                    .text_color(text_muted)
+                                    .group_hover("win-close", |s| s.text_color(rgb(0xffffff))),
+                            ),
+                    ),
+            )
+    }
+
+    /// Renders the centered YouTube URL input pill and Paste/Insert Link action button.
+    fn render_url_header(
+        &self,
+        input_focused: bool,
+        lang: Language,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let strings = t(lang);
+        let accent_cyan = theme.accent_cyan;
+        let btn_primary_bg = theme.btn_primary_gradient();
+        let btn_primary_hover_bg = theme.btn_primary_hover_gradient();
+        let btn_primary_border = theme.btn_primary_border();
+        let pill_bg = if input_focused {
+            theme.bg_input_focus
+        } else {
+            theme.bg_input
+        };
+        let pill_border = if input_focused {
+            accent_cyan
+        } else {
+            theme.border_glass
+        };
+
+        div()
+            .w_full()
+            .px(px(32.0))
+            .py(px(14.0))
+            .bg(theme.bg_card)
+            .border_b_1()
+            .border_color(theme.border_glass)
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .flex_1()
+                    .max_w(px(520.0))
+                    .mx_auto()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pl(px(14.0))
+                    .pr(px(4.0))
+                    .py(px(2.0))
+                    .rounded(px(20.0))
+                    .bg(pill_bg)
+                    .border_1()
+                    .border_color(pill_border)
+                    .child(self.url_input.clone())
+                    .child(
+                        div()
+                            .id("btn-paste-pill")
+                            .h(px(30.0))
+                            .px(px(16.0))
+                            .rounded(px(15.0))
+                            .bg(btn_primary_bg)
+                            .border_1()
+                            .border_color(btn_primary_border)
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .flex_shrink_0()
+                            .text_size(px(12.8))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(accent_cyan)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(btn_primary_hover_bg).border_color(accent_cyan))
+                            .active(|s| s.opacity(0.85))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.paste_from_clipboard(cx);
+                            }))
+                            .child(
+                                svg()
+                                    .path("icons/link.svg")
+                                    .size(px(13.0))
+                                    .text_color(accent_cyan),
+                            )
+                            .child(strings.main_paste_btn),
+                    ),
+            )
+    }
+
+    /// Renders the floating top-sliding toast pill with cubic ease-out enter and ease-in exit.
+    fn render_toast_overlay(&self, msg: SharedString, theme: &Theme) -> impl IntoElement {
+        let toast_seq = self.toast_seq;
+        let exiting = self.toast_exiting;
+        let anim_id = SharedString::from(if exiting {
+            format!("toast-slide-out-{toast_seq}")
+        } else {
+            format!("toast-slide-in-{toast_seq}")
+        });
+        let anim = if exiting {
+            Animation::new(Duration::from_millis(250)).with_easing(|t| t * t * t)
+        } else {
+            Animation::new(Duration::from_millis(280)).with_easing(|t| 1.0 - (1.0 - t).powi(3))
+        };
+        let mut toast_bg = theme.bg_card_solid;
+        toast_bg.a = 0.98;
+
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .px(px(24.0))
+                    .py(px(11.0))
+                    .rounded(px(999.0))
+                    .bg(toast_bg)
+                    .border_1()
+                    .border_color(theme.accent_cyan.opacity(0.45))
+                    .shadow(vec![BoxShadow {
+                        color: rgba(0x00000080).into(),
+                        offset: point(px(0.0), px(8.0)),
+                        blur_radius: px(24.0),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
+                    .flex()
+                    .items_center()
+                    .gap(px(9.0))
+                    .text_size(px(14.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_main)
+                    .child(
+                        svg()
+                            .path("icons/info.svg")
+                            .size(px(17.0))
+                            .text_color(theme.accent_cyan),
+                    )
+                    .child(msg),
+            )
+            .with_animation(anim_id, anim, move |this, delta| {
+                let (y, opacity) = if exiting {
+                    (delta.mul_add(-96.0, 48.0), (1.0 - delta).clamp(0.0, 1.0))
+                } else {
+                    (delta.mul_add(96.0, -48.0), delta.clamp(0.0, 1.0))
+                };
+                this.top(px(y)).opacity(opacity)
+            })
     }
 
     fn render_splash_overlay(&self) -> impl IntoElement {
@@ -1070,6 +1383,7 @@ impl Render for ValsDownloaderApp {
         let active_mode = self.active_theme_mode();
         let theme = Theme::from_mode(active_mode);
         let lang = self.settings.language;
+        let strings = t(lang);
 
         let mut active_count = 0usize;
         let mut paused_count = 0usize;
@@ -1086,35 +1400,18 @@ impl Render for ValsDownloaderApp {
         }
 
         let cancel_btn_text = if active_count > 1 {
-            tr("btn_cancel_all", lang)
+            strings.main_cancel_all
         } else {
-            tr("btn_cancel", lang)
-        };
-        let start_btn_text = if paused_count > 1 {
-            format!("{} ({paused_count})", tr("btn_start_all", lang))
-        } else {
-            tr("btn_start", lang).to_string()
+            strings.common_cancel
         };
 
         let input_focused = self.url_input.read(cx).focus_handle(cx).is_focused(window)
             && window.is_window_active();
-        let pill_bg = if input_focused {
-            theme.bg_input_focus
-        } else {
-            theme.bg_input
-        };
-        let pill_border = if input_focused {
-            theme.accent_cyan
-        } else {
-            theme.border_glass
-        };
-
         let accent_cyan = theme.accent_cyan;
         let accent_cyan_subtle = theme.accent_cyan_subtle;
         let btn_primary_bg = theme.btn_primary_gradient();
         let btn_primary_hover_bg = theme.btn_primary_hover_gradient();
         let btn_primary_border = theme.btn_primary_border();
-        let btn_secondary_hover_bg = theme.btn_secondary_hover_gradient();
 
         // Subtle ambient top cyber glow ONLY for Dark Blue (Indigo); Charcoal & Light stay pure neutral
         let bg_ambient = if active_mode == ThemeMode::DarkBlue {
@@ -1157,7 +1454,7 @@ impl Render for ValsDownloaderApp {
                                 .text_size(px(13.6))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_dim)
-                                .child(tr("empty_state_lbl", lang)),
+                                .child(strings.main_empty_state),
                         ),
                 )
                 .into_any_element()
@@ -1273,12 +1570,8 @@ impl Render for ValsDownloaderApp {
                 .into_any_element()
         };
 
-        let settings_open = self.settings_draft.is_some();
         let is_maximized = window.is_maximized();
-        let surface_subtle = theme.surface_subtle;
         let text_main = theme.text_main;
-        let text_muted = theme.text_muted;
-        let border_glass = theme.border_glass;
 
         let mut root = div()
             .relative()
@@ -1293,253 +1586,9 @@ impl Render for ValsDownloaderApp {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
             // 0. Custom Window Titlebar Header (seamless transition into the URL header bar below)
-            .child(
-                div()
-                    .w_full()
-                    .h(px(38.0))
-                    .flex_shrink_0()
-                    .bg(theme.bg_card)
-                    .flex()
-                    .items_center()
-                    // Draggable title region (native HTCAPTION drag, Aero Snap, double-click maximize)
-                    .child(
-                        div()
-                            .id("custom-titlebar-drag")
-                            .flex_1()
-                            .h_full()
-                            .pl(px(14.0))
-                            .pr(px(10.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(9.0))
-                            .window_control_area(WindowControlArea::Drag)
-                            .child(titlebar_icon_image().map_or_else(
-                                || {
-                                    img("icon.png")
-                                        .size(px(18.0))
-                                        .object_fit(ObjectFit::Contain)
-                                        .into_any_element()
-                                },
-                                |icon| {
-                                    img(icon)
-                                        .size(px(18.0))
-                                        .object_fit(ObjectFit::Contain)
-                                        .into_any_element()
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(12.2))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(text_main)
-                                    .truncate()
-                                    .child(tr("title", lang)),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(6.5))
-                                    .py(px(2.0))
-                                    .rounded(px(999.0))
-                                    .bg(surface_subtle)
-                                    .border_1()
-                                    .border_color(border_glass)
-                                    .text_size(px(9.5))
-                                    .line_height(relative(1.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(text_muted)
-                                    .child(format!("v{CURRENT_VERSION}")),
-                            ),
-                    )
-                    // Right cluster: Options button | Spacer | Minimize / Maximize / Close
-                    .child(
-                        div()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .flex_shrink_0()
-                            // Options Button left of Minimize (26px centered in 36px visual height)
-                            .child(
-                                div()
-                                    .id("btn-open-settings")
-                                    .group("titlebar-settings")
-                                    .size(px(26.0))
-                                    .mt(px(1.0))
-                                    .rounded(px(6.0))
-                                    .bg(if settings_open {
-                                        btn_primary_bg
-                                    } else {
-                                        rgba(0x00000000).into()
-                                    })
-                                    .border_1()
-                                    .border_color(if settings_open {
-                                        accent_cyan.opacity(0.65)
-                                    } else {
-                                        rgba(0x00000000).into()
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| {
-                                        s.bg(btn_secondary_hover_bg)
-                                            .border_color(accent_cyan.opacity(0.6))
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.toggle_settings_view(cx);
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/gear.svg")
-                                            .size(px(14.0))
-                                            .text_color(if settings_open {
-                                                accent_cyan
-                                            } else {
-                                                text_muted
-                                            })
-                                            .group_hover("titlebar-settings", move |s| {
-                                                s.text_color(accent_cyan)
-                                            }),
-                                    ),
-                            )
-                            // Vertical Spacer separating Options from Window Controls
-                            .child(div().w(px(1.0)).h(px(16.0)).mx(px(8.0)).bg(border_glass))
-                            // Minimize
-                            .child(
-                                div()
-                                    .id("btn-win-min")
-                                    .group("win-min")
-                                    .w(px(42.0))
-                                    .h_full()
-                                    .window_control_area(WindowControlArea::Min)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(move |s| s.bg(surface_subtle))
-                                    .child(
-                                        svg()
-                                            .path("icons/win-minimize.svg")
-                                            .size(px(11.0))
-                                            .text_color(text_muted)
-                                            .group_hover("win-min", move |s| {
-                                                s.text_color(text_main)
-                                            }),
-                                    ),
-                            )
-                            // Maximize / Restore (enables native Windows 11 Snap Layouts)
-                            .child(
-                                div()
-                                    .id("btn-win-max")
-                                    .group("win-max")
-                                    .w(px(42.0))
-                                    .h_full()
-                                    .window_control_area(WindowControlArea::Max)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(move |s| s.bg(surface_subtle))
-                                    .child(
-                                        svg()
-                                            .path(if is_maximized {
-                                                "icons/win-restore.svg"
-                                            } else {
-                                                "icons/win-maximize.svg"
-                                            })
-                                            .size(px(11.0))
-                                            .text_color(text_muted)
-                                            .group_hover("win-max", move |s| {
-                                                s.text_color(text_main)
-                                            }),
-                                    ),
-                            )
-                            // Close
-                            .child(
-                                div()
-                                    .id("btn-win-close")
-                                    .group("win-close")
-                                    .w(px(44.0))
-                                    .h_full()
-                                    .window_control_area(WindowControlArea::Close)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|s| s.bg(rgb(0xe81123)))
-                                    .child(
-                                        svg()
-                                            .path("icons/win-close.svg")
-                                            .size(px(11.0))
-                                            .text_color(text_muted)
-                                            .group_hover("win-close", |s| {
-                                                s.text_color(rgb(0xffffff))
-                                            }),
-                                    ),
-                            ),
-                    ),
-            )
+            .child(self.render_titlebar(is_maximized, lang, &theme, cx))
             // 1. URL Input Header Bar
-            .child(
-                div()
-                    .w_full()
-                    .px(px(32.0))
-                    .py(px(14.0))
-                    .bg(theme.bg_card)
-                    .border_b_1()
-                    .border_color(border_glass)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    // Center Search / URL Pill Bar
-                    .child(
-                        div()
-                            .flex_1()
-                            .max_w(px(520.0))
-                            .mx_auto()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .pl(px(14.0))
-                            .pr(px(4.0))
-                            .py(px(2.0))
-                            .rounded(px(20.0))
-                            .bg(pill_bg)
-                            .border_1()
-                            .border_color(pill_border)
-                            .child(self.url_input.clone())
-                            .child(
-                                div()
-                                    .id("btn-paste-pill")
-                                    .h(px(30.0))
-                                    .px(px(16.0))
-                                    .rounded(px(15.0))
-                                    .bg(btn_primary_bg)
-                                    .border_1()
-                                    .border_color(btn_primary_border)
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .flex_shrink_0()
-                                    .text_size(px(12.8))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(accent_cyan)
-                                    .cursor_pointer()
-                                    .hover(move |s| {
-                                        s.bg(btn_primary_hover_bg).border_color(accent_cyan)
-                                    })
-                                    .active(|s| s.opacity(0.85))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.paste_from_clipboard(cx);
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/link.svg")
-                                            .size(px(13.0))
-                                            .text_color(accent_cyan),
-                                    )
-                                    .child(tr("paste_btn", lang)),
-                            ),
-                    ),
-            );
+            .child(self.render_url_header(input_focused, lang, &theme, cx));
 
         // 2. Lower Field: either full-bleed Options View or Controls + Downloads List
         if let Some(ref draft) = self.settings_draft {
@@ -1571,6 +1620,14 @@ impl Render for ValsDownloaderApp {
                         .flex_shrink_0()
                         // Left: Start All / Start button when paused tracks (e.g. playlists) are waiting
                         .child(div().flex().items_center().when(paused_count > 0, |d| {
+                            let start_btn_text = if paused_count > 1 {
+                                SharedString::from(format!(
+                                    "{} ({paused_count})",
+                                    strings.main_start_all
+                                ))
+                            } else {
+                                SharedString::new_static(strings.main_start)
+                            };
                             d.child(
                                 div()
                                     .id("btn-start-all")
@@ -1657,7 +1714,7 @@ impl Render for ValsDownloaderApp {
                                                     this.clear_finished();
                                                 }))
                                         })
-                                        .child(tr("btn_clear_list", lang)),
+                                        .child(strings.main_clear_list),
                                 ),
                         ),
                 )
@@ -1706,66 +1763,7 @@ impl Render for ValsDownloaderApp {
 
         // 5. Top-Sliding Floating Toast Notification (smooth slide in from top & back out)
         if let Some(ref msg) = self.toast_message {
-            let toast_seq = self.toast_seq;
-            let exiting = self.toast_exiting;
-            let anim_id = SharedString::from(if exiting {
-                format!("toast-slide-out-{toast_seq}")
-            } else {
-                format!("toast-slide-in-{toast_seq}")
-            });
-            let anim = if exiting {
-                Animation::new(Duration::from_millis(250)).with_easing(|t| t * t * t)
-            } else {
-                Animation::new(Duration::from_millis(280)).with_easing(|t| 1.0 - (1.0 - t).powi(3))
-            };
-            let mut toast_bg = theme.bg_card_solid;
-            toast_bg.a = 0.98;
-
-            root = root.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .px(px(24.0))
-                            .py(px(11.0))
-                            .rounded(px(999.0))
-                            .bg(toast_bg)
-                            .border_1()
-                            .border_color(accent_cyan.opacity(0.45))
-                            .shadow(vec![BoxShadow {
-                                color: rgba(0x00000080).into(),
-                                offset: point(px(0.0), px(8.0)),
-                                blur_radius: px(24.0),
-                                spread_radius: px(0.0),
-                                inset: false,
-                            }])
-                            .flex()
-                            .items_center()
-                            .gap(px(9.0))
-                            .text_size(px(14.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(text_main)
-                            .child(
-                                svg()
-                                    .path("icons/info.svg")
-                                    .size(px(17.0))
-                                    .text_color(accent_cyan),
-                            )
-                            .child(msg.clone()),
-                    )
-                    .with_animation(anim_id, anim, move |this, delta| {
-                        let (y, opacity) = if exiting {
-                            (delta.mul_add(-96.0, 48.0), (1.0 - delta).clamp(0.0, 1.0))
-                        } else {
-                            (delta.mul_add(96.0, -48.0), delta.clamp(0.0, 1.0))
-                        };
-                        this.top(px(y)).opacity(opacity)
-                    }),
-            );
+            root = root.child(self.render_toast_overlay(msg.clone(), &theme));
         }
 
         // 6. Update Release Notes Modal Overlay

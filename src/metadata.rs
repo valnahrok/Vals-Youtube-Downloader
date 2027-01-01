@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, Frame, ImageDecoder, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageReader};
 use lofty::config::WriteOptions;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::*;
@@ -14,8 +14,8 @@ use lofty::tag::Tag;
 use regex::Regex;
 use reqwest::Client;
 use serde::Deserialize;
-use smallvec::smallvec;
 
+use crate::assets::rgba_to_render_image;
 use crate::settings::{AudioFormat, Language};
 
 /// Hard upper bound for cover art & thumbnail HTTP downloads (10 MiB) to prevent OOM on bad URLs.
@@ -197,7 +197,7 @@ async fn fetch_bytes_capped(client: &Client, url: &str, max_bytes: usize) -> Opt
         .send()
         .await
         .ok()?;
-    if !resp.status().is_success() {
+    if !resp.status().is_success() || !is_valid_http_url(resp.url().as_str()) {
         return None;
     }
 
@@ -209,7 +209,8 @@ async fn fetch_bytes_capped(client: &Client, url: &str, max_bytes: usize) -> Opt
 
     let initial_cap = resp
         .content_length()
-        .map_or(32 * 1024, |l| (l as usize).min(max_bytes).min(512 * 1024));
+        .and_then(|l| usize::try_from(l).ok())
+        .map_or(32 * 1024, |l| l.min(max_bytes).min(512 * 1024));
     let mut buf = Vec::with_capacity(initial_cap);
     let mut stream = resp.bytes_stream();
 
@@ -371,13 +372,12 @@ fn embed_tags_and_cover(
 
         if let Some(jpeg_bytes) = image_data {
             tag.remove_picture_type(PictureType::CoverFront);
-            let mut picture = Picture::new_unchecked(
+            let picture = Picture::new_unchecked(
                 PictureType::CoverFront,
                 Some(MimeType::Jpeg),
                 Some("Cover".to_string()),
                 jpeg_bytes,
             );
-            picture.set_description(Some("Cover".to_string()));
             tag.push_picture(picture);
         }
     }
@@ -411,16 +411,7 @@ fn decode_thumbnail_to_render_image(bytes: &[u8]) -> Option<Arc<gpui::RenderImag
         img = img.thumbnail(THUMBNAIL_MAX_WIDTH, THUMBNAIL_MAX_HEIGHT);
     }
 
-    // GPUI RenderImage expects BGRA channel ordering (R and B swapped).
-    let mut rgba = img.into_rgba8();
-    let (chunks, _) = rgba.as_chunks_mut::<4>();
-    for px in chunks {
-        px.swap(0, 2);
-    }
-
-    Some(Arc::new(gpui::RenderImage::new(smallvec![Frame::new(
-        rgba
-    )])))
+    Some(rgba_to_render_image(img.into_rgba8()))
 }
 
 /// Download a remote video thumbnail, decode & downscale on a blocking worker thread,

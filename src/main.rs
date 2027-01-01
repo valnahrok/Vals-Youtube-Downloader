@@ -18,7 +18,9 @@ use gpui::{
 
 use crate::assets::AppAssets;
 use crate::platform::init_platform;
-use crate::settings::load_settings;
+use crate::settings::{
+    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, load_settings,
+};
 use crate::ui::app_view::ValsDownloaderApp;
 use crate::ui::text_input::bind_text_input_keys;
 
@@ -32,8 +34,14 @@ fn main() {
         .run(move |cx: &mut App| {
             bind_text_input_keys(cx);
 
-            let width = initial_settings.window_width.unwrap_or(800.0).max(750.0);
-            let height = initial_settings.window_height.unwrap_or(560.0).max(520.0);
+            let width = initial_settings
+                .window_width
+                .unwrap_or(DEFAULT_WINDOW_WIDTH)
+                .max(MIN_WINDOW_WIDTH);
+            let height = initial_settings
+                .window_height
+                .unwrap_or(DEFAULT_WINDOW_HEIGHT)
+                .max(MIN_WINDOW_HEIGHT);
             let win_size = size(px(width), px(height));
 
             let bounds = match (initial_settings.window_x, initial_settings.window_y) {
@@ -44,7 +52,7 @@ fn main() {
             let opening = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(750.0), px(520.0))),
+                    window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("Val's YouTube Downloader".into()),
                         appears_transparent: true,

@@ -9,6 +9,7 @@ use serde::Deserialize;
 use tokio::fs;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
+use crate::app_updater::is_trusted_github_download_url;
 use crate::platform::configure_background_command;
 use crate::settings::bin_dir;
 
@@ -85,76 +86,75 @@ impl Drop for TempFileGuard {
     }
 }
 
-pub fn managed_ytdlp_path() -> PathBuf {
+fn managed_bin_path(base_name: &str) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        bin_dir().join("yt-dlp.exe")
+        bin_dir().join(format!("{base_name}.exe"))
     }
     #[cfg(not(target_os = "windows"))]
     {
-        bin_dir().join("yt-dlp")
+        bin_dir().join(base_name)
     }
+}
+
+pub fn managed_ytdlp_path() -> PathBuf {
+    managed_bin_path("yt-dlp")
 }
 
 pub fn managed_ffmpeg_path() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        bin_dir().join("ffmpeg.exe")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        bin_dir().join("ffmpeg")
-    }
+    managed_bin_path("ffmpeg")
 }
 
 pub fn managed_deno_path() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        bin_dir().join("deno.exe")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        bin_dir().join("deno")
-    }
+    managed_bin_path("deno")
 }
 
-/// Clear cached binary path lookups (called after installing/updating tools).
-pub fn invalidate_binary_caches() {
-    if let Some(lock) = YTDLP_PATH_CACHE.get()
-        && let Ok(mut guard) = lock.write()
-    {
-        *guard = None;
-    }
-    if let Some(lock) = FFMPEG_PATH_CACHE.get()
-        && let Ok(mut guard) = lock.write()
-    {
-        *guard = None;
-    }
-    if let Some(lock) = JS_RUNTIME_CACHE.get()
-        && let Ok(mut guard) = lock.write()
-    {
-        *guard = None;
-    }
-}
-
-/// Detect a supported JavaScript runtime (`deno`, `node`, or `bun`) for yt-dlp YouTube EJS challenges.
-/// Results are cached in memory to avoid repeated `$PATH` scans on every video fetch/download.
-pub fn detect_js_runtime() -> Option<(&'static str, PathBuf)> {
-    let lock = JS_RUNTIME_CACHE.get_or_init(|| RwLock::new(None));
+/// Read-through `RwLock` cache helper for resolved tool paths so repeated probes never re-scan `$PATH`.
+fn resolve_cached<T: Clone>(
+    cache: &OnceLock<RwLock<Option<T>>>,
+    is_valid: impl Fn(&T) -> bool,
+    probe: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    let lock = cache.get_or_init(|| RwLock::new(None));
     if let Ok(guard) = lock.read()
-        && let Some((name, ref path)) = *guard
-        && path.exists()
+        && let Some(ref cached) = *guard
+        && is_valid(cached)
     {
-        return Some((name, path.clone()));
+        return Some(cached.clone());
     }
 
-    let resolved = detect_js_runtime_uncached();
+    let resolved = probe();
     if let Some(ref found) = resolved
         && let Ok(mut guard) = lock.write()
     {
         *guard = Some(found.clone());
     }
     resolved
+}
+
+fn clear_cache<T>(cache: &OnceLock<RwLock<Option<T>>>) {
+    if let Some(lock) = cache.get()
+        && let Ok(mut guard) = lock.write()
+    {
+        *guard = None;
+    }
+}
+
+/// Clear cached binary path lookups (called after installing/updating tools).
+pub fn invalidate_binary_caches() {
+    clear_cache(&YTDLP_PATH_CACHE);
+    clear_cache(&FFMPEG_PATH_CACHE);
+    clear_cache(&JS_RUNTIME_CACHE);
+}
+
+/// Detect a supported JavaScript runtime (`deno`, `node`, or `bun`) for yt-dlp YouTube EJS challenges.
+/// Results are cached in memory to avoid repeated `$PATH` scans on every video fetch/download.
+pub fn detect_js_runtime() -> Option<(&'static str, PathBuf)> {
+    resolve_cached(
+        &JS_RUNTIME_CACHE,
+        |(_, path)| path.exists(),
+        detect_js_runtime_uncached,
+    )
 }
 
 fn detect_js_runtime_uncached() -> Option<(&'static str, PathBuf)> {
@@ -230,21 +230,11 @@ pub fn apply_ytdlp_runtime_args(cmd: &mut tokio::process::Command) {
 /// Resolve `yt-dlp` binary: managed appdata bin (updated) -> app dir `bin/` -> system PATH.
 /// Cached in memory to avoid repeated filesystem & `$PATH` probing.
 pub fn resolve_ytdlp_path() -> Option<PathBuf> {
-    let lock = YTDLP_PATH_CACHE.get_or_init(|| RwLock::new(None));
-    if let Ok(guard) = lock.read()
-        && let Some(ref cached) = *guard
-        && cached.exists()
-    {
-        return Some(cached.clone());
-    }
-
-    let resolved = resolve_ytdlp_path_uncached();
-    if let Some(ref found) = resolved
-        && let Ok(mut guard) = lock.write()
-    {
-        *guard = Some(found.clone());
-    }
-    resolved
+    resolve_cached(
+        &YTDLP_PATH_CACHE,
+        |p| p.exists(),
+        resolve_ytdlp_path_uncached,
+    )
 }
 
 fn resolve_ytdlp_path_uncached() -> Option<PathBuf> {
@@ -264,21 +254,11 @@ fn resolve_ytdlp_path_uncached() -> Option<PathBuf> {
 /// Resolve `ffmpeg` binary: managed appdata bin -> app dir `bin/` -> system PATH.
 /// Cached in memory to avoid repeated filesystem & `$PATH` probing.
 pub fn resolve_ffmpeg_path() -> Option<PathBuf> {
-    let lock = FFMPEG_PATH_CACHE.get_or_init(|| RwLock::new(None));
-    if let Ok(guard) = lock.read()
-        && let Some(ref cached) = *guard
-        && cached.exists()
-    {
-        return Some(cached.clone());
-    }
-
-    let resolved = resolve_ffmpeg_path_uncached();
-    if let Some(ref found) = resolved
-        && let Ok(mut guard) = lock.write()
-    {
-        *guard = Some(found.clone());
-    }
-    resolved
+    resolve_cached(
+        &FFMPEG_PATH_CACHE,
+        |p| p.exists(),
+        resolve_ffmpeg_path_uncached,
+    )
 }
 
 fn resolve_ffmpeg_path_uncached() -> Option<PathBuf> {
@@ -380,7 +360,7 @@ pub async fn fetch_latest_ytdlp_release(client: &Client) -> Result<(String, Stri
     let download_url = release
         .assets
         .iter()
-        .find(|a| a.name == wanted)
+        .find(|a| a.name == wanted && is_trusted_github_download_url(&a.browser_download_url))
         .map_or_else(
             || format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{wanted}"),
             |a| a.browser_download_url.clone(),
@@ -389,8 +369,8 @@ pub async fn fetch_latest_ytdlp_release(client: &Client) -> Result<(String, Stri
     Ok((release.tag_name, download_url))
 }
 
-/// Stream an HTTP response directly to a file on disk using a 64 KiB `BufWriter`,
-/// throttling progress callbacks and cleaning up partial files automatically on error.
+/// Stream a trusted GitHub HTTPS download directly to a file on disk using a 64 KiB `BufWriter`,
+/// verifying redirect hosts and throttling progress callbacks to avoid UI channel flooding.
 async fn stream_url_to_file<F>(
     client: &Client,
     url: &str,
@@ -401,6 +381,9 @@ async fn stream_url_to_file<F>(
 where
     F: FnMut(f32),
 {
+    if !is_trusted_github_download_url(url) {
+        return Err(anyhow!("Untrusted tool download URL"));
+    }
     let resp = client
         .get(url)
         .send()
@@ -409,6 +392,9 @@ where
 
     if !resp.status().is_success() {
         return Err(anyhow!("Download HTTP {}", resp.status()));
+    }
+    if !is_trusted_github_download_url(resp.url().as_str()) {
+        return Err(anyhow!("Tool download redirected to an untrusted host"));
     }
 
     let total = resp.content_length().unwrap_or(fallback_total).max(1);

@@ -1,5 +1,6 @@
 #![allow(clippy::derive_partial_eq_without_eq)]
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use gpui::{
@@ -214,8 +215,7 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            let single_line = text.replace(['\r', '\n'], "");
-            self.replace_text_in_range(None, &single_line, window, cx);
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
@@ -364,6 +364,30 @@ impl TextInput {
         self.offset_from_utf16(range_utf16.start)..self.offset_from_utf16(range_utf16.end)
     }
 
+    /// Resolve an optional UTF-16 replacement range (falling back to IME marked range, then
+    /// active selection) into a clamped UTF-8 byte range within `self.content`.
+    fn resolve_clamped_range(&self, range_utf16: Option<&Range<usize>>) -> Range<usize> {
+        let raw_range = range_utf16
+            .map(|r| self.range_from_utf16(r))
+            .or_else(|| self.marked_range.clone())
+            .unwrap_or_else(|| self.selected_range.clone());
+        let len = self.content.len();
+        let start = raw_range.start.min(len);
+        let end = raw_range.end.clamp(start, len);
+        start..end
+    }
+
+    /// Replace the UTF-8 byte slice `range` inside `self.content` with `replacement`.
+    fn splice_content(&mut self, range: &Range<usize>, replacement: &str) {
+        let len = self.content.len();
+        let mut updated =
+            String::with_capacity(len.saturating_sub(range.end - range.start) + replacement.len());
+        updated.push_str(&self.content[0..range.start]);
+        updated.push_str(replacement);
+        updated.push_str(&self.content[range.end..]);
+        self.content = updated.into();
+    }
+
     fn previous_boundary(&self, offset: usize) -> usize {
         self.content
             .grapheme_indices(true)
@@ -380,6 +404,7 @@ impl TextInput {
     }
 }
 
+/// Bridges OS keyboard / IME text editing (UTF-16 offsets) to our UTF-8 `TextInput` buffer.
 impl EntityInputHandler for TextInput {
     fn text_for_range(
         &mut self,
@@ -426,23 +451,14 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let raw_range = range_utf16
-            .as_ref()
-            .map(|r| self.range_from_utf16(r))
-            .or_else(|| self.marked_range.clone())
-            .unwrap_or_else(|| self.selected_range.clone());
-        let len = self.content.len();
-        let start = raw_range.start.min(len);
-        let end = raw_range.end.clamp(start, len);
-        let range = start..end;
-
-        let clean = new_text.replace(['\r', '\n'], "");
-        let mut updated =
-            String::with_capacity(len.saturating_sub(range.end - range.start) + clean.len());
-        updated.push_str(&self.content[0..range.start]);
-        updated.push_str(&clean);
-        updated.push_str(&self.content[range.end..]);
-        self.content = updated.into();
+        let range = self.resolve_clamped_range(range_utf16.as_ref());
+        // Strip line breaks for single-line URL entry; borrow directly on normal typing.
+        let clean: Cow<'_, str> = if new_text.contains(['\r', '\n']) {
+            Cow::Owned(new_text.replace(['\r', '\n'], ""))
+        } else {
+            Cow::Borrowed(new_text)
+        };
+        self.splice_content(&range, &clean);
         let new_pos = range.start + clean.len();
         self.selected_range = new_pos..new_pos;
         self.selection_reversed = false;
@@ -459,22 +475,8 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let raw_range = range_utf16
-            .as_ref()
-            .map(|r| self.range_from_utf16(r))
-            .or_else(|| self.marked_range.clone())
-            .unwrap_or_else(|| self.selected_range.clone());
-        let len = self.content.len();
-        let start = raw_range.start.min(len);
-        let end = raw_range.end.clamp(start, len);
-        let range = start..end;
-
-        let mut updated =
-            String::with_capacity(len.saturating_sub(range.end - range.start) + new_text.len());
-        updated.push_str(&self.content[0..range.start]);
-        updated.push_str(new_text);
-        updated.push_str(&self.content[range.end..]);
-        self.content = updated.into();
+        let range = self.resolve_clamped_range(range_utf16.as_ref());
+        self.splice_content(&range, new_text);
         if new_text.is_empty() {
             self.marked_range = None;
         } else {

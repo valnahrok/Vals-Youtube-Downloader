@@ -12,11 +12,8 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::app_updater::{
-    CachedReleaseNote, UpdateReleaseInfo, check_for_update_and_patchnotes,
-    download_and_verify_installer,
-};
-use crate::i18n::{tr, tr_download_error, tr_fetch_error};
+use crate::app_updater::{UpdateReleaseInfo, check_for_update, download_and_verify_installer};
+use crate::i18n::{t, tr_download_error, tr_fetch_error};
 use crate::metadata::{TrackMeta, fetch_thumbnail_image, process_metadata_and_cover};
 use crate::platform::{configure_background_command, kill_process_tree};
 use crate::settings::{AppSettings, AudioFormat, now_unix_secs};
@@ -104,7 +101,7 @@ pub enum ManagerCommand {
 pub enum ManagerEvent {
     StartupProgress {
         percent: f32,
-        status: String,
+        status: SharedString,
     },
     StartupFinished {
         ytdlp_version: String,
@@ -130,13 +127,12 @@ pub enum ManagerEvent {
     YtdlpStatusChanged(YtdlpStatus),
     AppUpdateCheckCompleted {
         release: Option<UpdateReleaseInfo>,
-        patchnotes: Option<Vec<CachedReleaseNote>>,
         manual: bool,
         error: Option<String>,
     },
     AppUpdateReady(PathBuf),
     AppUpdateFailed(String),
-    Toast(String),
+    Toast(&'static str),
 }
 
 struct ActiveControl {
@@ -210,6 +206,24 @@ impl EngineState {
     }
 }
 
+/// Shared, cheaply cloneable runtime handles passed across background fetch/download tasks.
+#[derive(Clone)]
+struct EngineContext {
+    state: Arc<Mutex<EngineState>>,
+    client: Client,
+    event_tx: Sender<ManagerEvent>,
+    cmd_tx: Sender<ManagerCommand>,
+    counter: Arc<AtomicU64>,
+    thumb_sem: Arc<Semaphore>,
+}
+
+impl EngineContext {
+    fn next_download_id(&self) -> SharedString {
+        let seq = self.counter.fetch_add(1, Ordering::Relaxed) + 1;
+        SharedString::from(format!("dl_{seq}"))
+    }
+}
+
 pub struct DownloadEngineHandle {
     cmd_tx: Option<Sender<ManagerCommand>>,
     event_rx: Receiver<ManagerEvent>,
@@ -249,29 +263,34 @@ impl DownloadEngineHandle {
             controls: HashMap::new(),
         }));
 
-        let counter = Arc::new(AtomicU64::new(0));
-        let thumb_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_THUMBNAIL_FETCHES));
-        let cmd_tx_loop = cmd_tx.clone();
-        let state_loop = Arc::clone(&state);
+        let ctx = EngineContext {
+            state: Arc::clone(&state),
+            client,
+            event_tx,
+            cmd_tx: cmd_tx.clone(),
+            counter: Arc::new(AtomicU64::new(0)),
+            thumb_sem: Arc::new(Semaphore::new(MAX_CONCURRENT_THUMBNAIL_FETCHES)),
+        };
 
+        // Main command dispatch loop running on the background Tokio runtime.
+        // Long-running I/O (metadata fetches, downloads, updates) is spawned onto worker tasks
+        // so UI control commands (Pause, Cancel, UpdateSettings) remain immediately responsive.
         runtime.spawn(async move {
             while let Ok(cmd) = cmd_rx.recv_async().await {
                 match cmd {
                     ManagerCommand::Shutdown => {
-                        shutdown_all_controls(&state_loop).await;
+                        shutdown_all_controls(&ctx.state).await;
                         break;
                     }
                     ManagerCommand::Bootstrap => {
-                        let st = Arc::clone(&state_loop);
-                        let cl = client.clone();
-                        let tx = event_tx.clone();
+                        let c = ctx.clone();
                         tokio::spawn(async move {
-                            run_bootstrap(st, cl, tx).await;
+                            run_bootstrap(&c).await;
                         });
                     }
                     ManagerCommand::UpdateSettings(new_settings) => {
                         let should_pump = {
-                            let mut guard = state_loop.lock().await;
+                            let mut guard = ctx.state.lock().await;
                             let old_max = guard.settings.max_concurrent_downloads;
                             let new_max = new_settings.max_concurrent_downloads;
                             guard.settings = new_settings;
@@ -279,44 +298,32 @@ impl DownloadEngineHandle {
                             new_max > old_max
                         };
                         if should_pump {
-                            pump_queue(
-                                Arc::clone(&state_loop),
-                                client.clone(),
-                                event_tx.clone(),
-                                cmd_tx_loop.clone(),
-                            )
-                            .await;
+                            pump_queue(&ctx).await;
                         }
                     }
                     ManagerCommand::PumpQueue => {
-                        pump_queue(
-                            Arc::clone(&state_loop),
-                            client.clone(),
-                            event_tx.clone(),
-                            cmd_tx_loop.clone(),
-                        )
-                        .await;
+                        pump_queue(&ctx).await;
                     }
                     ManagerCommand::AddUrl(raw_url) => {
                         let url = raw_url.trim().to_string();
                         if !is_supported_youtube_url(&url) {
-                            let lang = state_loop.lock().await.settings.language;
-                            let _ = event_tx
-                                .send(ManagerEvent::Toast(tr("invalid_url", lang).to_string()));
+                            let lang = ctx.state.lock().await.settings.language;
+                            let _ = ctx
+                                .event_tx
+                                .send(ManagerEvent::Toast(t(lang).toast_invalid_url));
                             continue;
                         }
 
-                        let seq = counter.fetch_add(1, Ordering::Relaxed) + 1;
-                        let dl_id = SharedString::from(format!("dl_{seq}"));
+                        let dl_id = ctx.next_download_id();
                         let control = Arc::new(ActiveControl::new());
 
                         let item = {
-                            let mut guard = state_loop.lock().await;
+                            let mut guard = ctx.state.lock().await;
                             let lang = guard.settings.language;
                             let item = DownloadItem {
                                 id: dl_id.clone(),
                                 url: url.clone(),
-                                title: tr("loading_details", lang).to_string(),
+                                title: t(lang).state_loading_details.to_string(),
                                 channel: String::new(),
                                 duration: 0,
                                 thumbnail_url: String::new(),
@@ -337,106 +344,66 @@ impl DownloadEngineHandle {
                             item
                         };
 
-                        let _ = event_tx.send(ManagerEvent::DownloadUpserted(item));
+                        let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(item));
 
-                        let st = Arc::clone(&state_loop);
-                        let cl = client.clone();
-                        let tx = event_tx.clone();
-                        let c_tx = cmd_tx_loop.clone();
-                        let cnt = Arc::clone(&counter);
-                        let sem = Arc::clone(&thumb_sem);
+                        let c = ctx.clone();
                         tokio::spawn(async move {
-                            fetch_info_task(dl_id, url, control, st, cl, tx, c_tx, cnt, sem).await;
+                            fetch_info_task(dl_id, url, control, c).await;
                         });
                     }
                     ManagerCommand::Pause(id) => {
-                        pause_download(&id, Arc::clone(&state_loop), event_tx.clone()).await;
+                        pause_download(&id, &ctx).await;
                     }
                     ManagerCommand::Resume(id) => {
-                        resume_download(
-                            &id,
-                            Arc::clone(&state_loop),
-                            event_tx.clone(),
-                            cmd_tx_loop.clone(),
-                        )
-                        .await;
+                        resume_download(&id, &ctx).await;
                     }
                     ManagerCommand::StartAll => {
-                        start_all_downloads(
-                            Arc::clone(&state_loop),
-                            event_tx.clone(),
-                            cmd_tx_loop.clone(),
-                        )
-                        .await;
+                        start_all_downloads(&ctx).await;
                     }
                     ManagerCommand::Cancel(id) => {
-                        cancel_download(
-                            &id,
-                            Arc::clone(&state_loop),
-                            event_tx.clone(),
-                            cmd_tx_loop.clone(),
-                        )
-                        .await;
+                        cancel_download(&id, &ctx).await;
                     }
                     ManagerCommand::Remove(id) => {
-                        remove_download(
-                            &id,
-                            Arc::clone(&state_loop),
-                            event_tx.clone(),
-                            cmd_tx_loop.clone(),
-                        )
-                        .await;
+                        remove_download(&id, &ctx).await;
                     }
                     ManagerCommand::CancelAll => {
-                        cancel_all_downloads(
-                            Arc::clone(&state_loop),
-                            event_tx.clone(),
-                            cmd_tx_loop.clone(),
-                        )
-                        .await;
+                        cancel_all_downloads(&ctx).await;
                     }
                     ManagerCommand::ClearFinished => {
-                        clear_finished(Arc::clone(&state_loop), event_tx.clone()).await;
+                        clear_finished(&ctx).await;
                     }
                     ManagerCommand::CheckYtdlpUpdate => {
-                        let cl = client.clone();
-                        let tx = event_tx.clone();
+                        let cl = ctx.client.clone();
+                        let tx = ctx.event_tx.clone();
                         tokio::spawn(async move {
                             run_ytdlp_update_flow(cl, tx, true).await;
                         });
                     }
                     ManagerCommand::RunYtdlpUpdate => {
-                        let cl = client.clone();
-                        let tx = event_tx.clone();
+                        let cl = ctx.client.clone();
+                        let tx = ctx.event_tx.clone();
                         tokio::spawn(async move {
                             run_ytdlp_update_flow(cl, tx, false).await;
                         });
                     }
                     ManagerCommand::CheckAppUpdate { manual } => {
-                        let cl = client.clone();
-                        let tx = event_tx.clone();
+                        let cl = ctx.client.clone();
+                        let tx = ctx.event_tx.clone();
                         tokio::spawn(async move {
-                            let (release, patchnotes, error) =
-                                match check_for_update_and_patchnotes(&cl).await {
-                                    Ok(outcome) => (
-                                        outcome.latest_update,
-                                        (!outcome.patchnotes.is_empty())
-                                            .then_some(outcome.patchnotes),
-                                        None,
-                                    ),
-                                    Err(err) => (None, None, Some(err.to_string())),
-                                };
+                            let (release, error) = match check_for_update(&cl).await {
+                                Ok(rel) => (rel, None),
+                                Err(err) => (None, Some(err.to_string())),
+                            };
                             let _ = tx.send(ManagerEvent::AppUpdateCheckCompleted {
                                 release,
-                                patchnotes,
                                 manual,
                                 error,
                             });
                         });
                     }
                     ManagerCommand::DownloadAppUpdate(info) => {
-                        let cl = client.clone();
-                        let tx = event_tx.clone();
+                        let cl = ctx.client.clone();
+                        let tx = ctx.event_tx.clone();
                         tokio::spawn(async move {
                             match download_and_verify_installer(&cl, &info).await {
                                 Ok(path) => {
@@ -531,13 +498,11 @@ async fn shutdown_all_controls(state: &Arc<Mutex<EngineState>>) {
     .await;
 }
 
-async fn run_bootstrap(
-    state: Arc<Mutex<EngineState>>,
-    client: Client,
-    event_tx: Sender<ManagerEvent>,
-) {
+/// Verifies required runtime tools (`yt-dlp`, `ffmpeg`, and a JS runtime for YouTube EJS)
+/// on startup, taking a zero-network fast path when `yt-dlp` was checked within the last 24h.
+async fn run_bootstrap(ctx: &EngineContext) {
     let (lang, last_check, cached_ver) = {
-        let guard = state.lock().await;
+        let guard = ctx.state.lock().await;
         (
             guard.settings.language,
             guard.settings.last_ytdlp_check,
@@ -545,9 +510,12 @@ async fn run_bootstrap(
         )
     };
 
-    let emit_progress = |percent: f32, status: String| {
-        let _ = event_tx.send(ManagerEvent::StartupProgress { percent, status });
+    let emit_progress = |percent: f32, status: SharedString| {
+        let _ = ctx
+            .event_tx
+            .send(ManagerEvent::StartupProgress { percent, status });
     };
+    let s = t(lang);
 
     let ytdlp_exists = resolve_ytdlp_path().is_some();
     let now = now_unix_secs();
@@ -560,15 +528,15 @@ async fn run_bootstrap(
         // Fast path: yt-dlp exists and was verified within the last 24h -> zero network & zero PyInstaller unpack!
         (ver, None)
     } else if !check_due {
-        emit_progress(15.0, tr("startup_check_ytdlp", lang).to_string());
+        emit_progress(15.0, SharedString::new_static(s.startup_check_ytdlp));
         let ver = get_installed_ytdlp_version().await;
         (ver, Some(now))
     } else {
-        emit_progress(10.0, tr("startup_check_ytdlp", lang).to_string());
+        emit_progress(10.0, SharedString::new_static(s.startup_check_ytdlp));
 
         let (mut ver, latest_release) = futures_util::future::join(
             get_installed_ytdlp_version(),
-            fetch_latest_ytdlp_release(&client),
+            fetch_latest_ytdlp_release(&ctx.client),
         )
         .await;
 
@@ -579,14 +547,14 @@ async fn run_bootstrap(
 
             if needs_update {
                 let msg = if ytdlp_exists {
-                    tr("startup_update_ytdlp", lang)
+                    s.startup_update_ytdlp
                 } else {
-                    tr("startup_install_ytdlp", lang)
+                    s.startup_install_ytdlp
                 };
-                emit_progress(18.0, msg.to_string());
+                emit_progress(18.0, SharedString::new_static(msg));
 
-                let dl_label = format!("yt-dlp {latest_tag}...");
-                let res = download_ytdlp_binary(&client, &download_url, |frac| {
+                let dl_label = SharedString::from(format!("yt-dlp {latest_tag}..."));
+                let res = download_ytdlp_binary(&ctx.client, &download_url, |frac| {
                     emit_progress(frac.mul_add(45.0, 20.0), dl_label.clone());
                 })
                 .await;
@@ -594,7 +562,7 @@ async fn run_bootstrap(
                 if res.is_ok() {
                     ver = latest_tag;
                     check_succeeded = true;
-                    emit_progress(68.0, tr("startup_done", lang).to_string());
+                    emit_progress(68.0, SharedString::new_static(s.startup_done));
                 }
             } else {
                 check_succeeded = true;
@@ -605,11 +573,11 @@ async fn run_bootstrap(
     };
 
     if resolve_ffmpeg_path().is_none() {
-        emit_progress(72.0, tr("startup_check_ffmpeg", lang).to_string());
-        emit_progress(75.0, tr("startup_install_ffmpeg", lang).to_string());
-        let install_lbl = tr("startup_install_ffmpeg", lang).to_string();
-        let extract_lbl = tr("startup_extract_ffmpeg", lang).to_string();
-        let _ = ensure_ffmpeg_available(&client, |frac, extracting| {
+        let install_lbl = SharedString::new_static(s.startup_install_ffmpeg);
+        let extract_lbl = SharedString::new_static(s.startup_extract_ffmpeg);
+        emit_progress(72.0, SharedString::new_static(s.startup_check_ffmpeg));
+        emit_progress(75.0, install_lbl.clone());
+        let _ = ensure_ffmpeg_available(&ctx.client, |frac, extracting| {
             if extracting {
                 emit_progress(86.0, extract_lbl.clone());
             } else {
@@ -620,17 +588,17 @@ async fn run_bootstrap(
     }
 
     if detect_js_runtime().is_none() {
-        let js_lbl = tr("startup_install_js", lang).to_string();
+        let js_lbl = SharedString::new_static(s.startup_install_js);
         emit_progress(88.0, js_lbl.clone());
-        let _ = ensure_js_runtime_available(&client, |frac| {
+        let _ = ensure_js_runtime_available(&ctx.client, |frac| {
             emit_progress(frac.mul_add(7.0, 88.0), js_lbl.clone());
         })
         .await;
     }
 
-    emit_progress(100.0, tr("startup_init", lang).to_string());
+    emit_progress(100.0, SharedString::new_static(s.startup_init));
 
-    let _ = event_tx.send(ManagerEvent::StartupFinished {
+    let _ = ctx.event_tx.send(ManagerEvent::StartupFinished {
         ytdlp_version: current_version,
         checked_at,
     });
@@ -739,24 +707,18 @@ async fn run_ytdlp_json_command(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn fetch_info_task(
     dl_id: SharedString,
     url: String,
     control: Arc<ActiveControl>,
-    state: Arc<Mutex<EngineState>>,
-    client: Client,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
-    counter: Arc<AtomicU64>,
-    thumb_sem: Arc<Semaphore>,
+    ctx: EngineContext,
 ) {
     if control.is_cancelled() {
         return;
     }
 
     let Some(ytdlp) = resolve_ytdlp_path() else {
-        set_fetch_error(&dl_id, "yt-dlp binary not found", state, event_tx).await;
+        set_fetch_error(&dl_id, "yt-dlp binary not found", &ctx).await;
         return;
     };
 
@@ -783,16 +745,7 @@ async fn fetch_info_task(
                 && let Some(entries) = json.get("entries").and_then(|v| v.as_array())
                 && !entries.is_empty()
             {
-                handle_playlist_entries(
-                    &dl_id,
-                    entries,
-                    Arc::clone(&state),
-                    client.clone(),
-                    event_tx.clone(),
-                    counter,
-                    thumb_sem,
-                )
-                .await;
+                handle_playlist_entries(&dl_id, entries, &ctx).await;
                 return;
             }
         }
@@ -816,7 +769,7 @@ async fn fetch_info_task(
         Ok(o) => o,
         Err(err) => {
             if !control.is_cancelled() {
-                set_fetch_error(&dl_id, &err, state, event_tx).await;
+                set_fetch_error(&dl_id, &err, &ctx).await;
             }
             return;
         }
@@ -834,14 +787,14 @@ async fn fetch_info_task(
             .map(str::trim)
             .find(|l| !l.is_empty())
             .unwrap_or("yt-dlp failed");
-        set_fetch_error(&dl_id, err_line, state, event_tx).await;
+        set_fetch_error(&dl_id, err_line, &ctx).await;
         return;
     }
 
     let json: Value = match serde_json::from_slice(&output.stdout) {
         Ok(v) => v,
         Err(e) => {
-            set_fetch_error(&dl_id, &e.to_string(), state, event_tx).await;
+            set_fetch_error(&dl_id, &e.to_string(), &ctx).await;
             return;
         }
     };
@@ -889,15 +842,11 @@ async fn fetch_info_task(
         artist,
         track,
         album,
-        thumbnail_url: if thumbnail_url.is_empty() {
-            None
-        } else {
-            Some(thumbnail_url.clone())
-        },
+        thumbnail_url: (!thumbnail_url.is_empty()).then(|| thumbnail_url.clone()),
     };
 
     let updated_item = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         guard.controls.remove(&dl_id);
         guard.meta.insert(dl_id.clone(), meta);
         let Some(item) = guard.get_item_mut(&dl_id) else {
@@ -917,30 +866,27 @@ async fn fetch_info_task(
         copy
     };
 
-    let _ = event_tx.send(ManagerEvent::DownloadUpserted(updated_item));
+    let _ = ctx
+        .event_tx
+        .send(ManagerEvent::DownloadUpserted(updated_item));
 
     if !thumbnail_url.is_empty() {
-        spawn_thumbnail_fetch(dl_id, thumbnail_url, client, event_tx, state, thumb_sem);
+        spawn_thumbnail_fetch(dl_id, thumbnail_url, &ctx);
     }
 
-    let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+    let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn handle_playlist_entries(
     placeholder_id: &SharedString,
     entries: &[Value],
-    state: Arc<Mutex<EngineState>>,
-    client: Client,
-    event_tx: Sender<ManagerEvent>,
-    counter: Arc<AtomicU64>,
-    thumb_sem: Arc<Semaphore>,
+    ctx: &EngineContext,
 ) {
     let mut new_items = Vec::with_capacity(entries.len());
     let mut thumb_jobs = Vec::with_capacity(entries.len());
 
     {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         guard.downloads.retain(|d| &d.id != placeholder_id);
         guard.controls.remove(placeholder_id);
         guard.meta.remove(placeholder_id);
@@ -983,17 +929,12 @@ async fn handle_playlist_entries(
                 .unwrap_or(0);
             let thumb = extract_best_thumbnail(entry);
 
-            let seq = counter.fetch_add(1, Ordering::Relaxed) + 1;
-            let new_id = SharedString::from(format!("dl_{seq}"));
+            let new_id = ctx.next_download_id();
 
             let meta = TrackMeta {
                 title: title.clone(),
                 uploader: uploader.clone(),
-                thumbnail_url: if thumb.is_empty() {
-                    None
-                } else {
-                    Some(thumb.clone())
-                },
+                thumbnail_url: (!thumb.is_empty()).then(|| thumb.clone()),
                 ..Default::default()
             };
 
@@ -1027,23 +968,20 @@ async fn handle_playlist_entries(
         drop(guard);
     }
 
-    let _ = event_tx.send(ManagerEvent::DownloadRemoved(placeholder_id.clone()));
+    let _ = ctx
+        .event_tx
+        .send(ManagerEvent::DownloadRemoved(placeholder_id.clone()));
     if !new_items.is_empty() {
-        let _ = event_tx.send(ManagerEvent::DownloadsAdded(new_items));
+        let _ = ctx.event_tx.send(ManagerEvent::DownloadsAdded(new_items));
     }
 
     for (id, thumb_url) in thumb_jobs {
-        spawn_thumbnail_fetch(
-            id,
-            thumb_url,
-            client.clone(),
-            event_tx.clone(),
-            Arc::clone(&state),
-            Arc::clone(&thumb_sem),
-        );
+        spawn_thumbnail_fetch(id, thumb_url, ctx);
     }
 }
 
+/// Select the most bandwidth-efficient thumbnail matching our 3x HiDPI 80×45px row slot
+/// (preferring 240–640px wide variants before falling back to the highest-resolution entry).
 fn extract_best_thumbnail(json: &Value) -> String {
     if let Some(t) = json.get("thumbnail").and_then(|v| v.as_str())
         && !t.is_empty()
@@ -1051,7 +989,6 @@ fn extract_best_thumbnail(json: &Value) -> String {
         return t.to_string();
     }
     if let Some(arr) = json.get("thumbnails").and_then(|v| v.as_array()) {
-        // Prefer a compact medium-res thumbnail (~320-480px wide) to save bandwidth & decode time
         let preferred = arr.iter().rev().find(|t| {
             let w = t.get("width").and_then(Value::as_u64).unwrap_or(0);
             (240..=640).contains(&w)
@@ -1078,40 +1015,29 @@ fn extract_best_thumbnail(json: &Value) -> String {
 
 /// Fetch a thumbnail bounded by `thumb_sem` concurrency limit, aborting early if the download
 /// item was already removed/cleared before the fetch starts or completes.
-fn spawn_thumbnail_fetch(
-    id: SharedString,
-    url: String,
-    client: Client,
-    event_tx: Sender<ManagerEvent>,
-    state: Arc<Mutex<EngineState>>,
-    thumb_sem: Arc<Semaphore>,
-) {
+fn spawn_thumbnail_fetch(id: SharedString, url: String, ctx: &EngineContext) {
+    let c = ctx.clone();
     tokio::spawn(async move {
-        let Ok(_permit) = thumb_sem.acquire_owned().await else {
+        let Ok(_permit) = c.thumb_sem.acquire_owned().await else {
             return;
         };
 
         // Skip network fetch if the row was already removed while waiting for a semaphore slot
-        if !state.lock().await.contains_item(&id) {
+        if !c.state.lock().await.contains_item(&id) {
             return;
         }
 
-        if let Some(image) = fetch_thumbnail_image(&client, &url).await
-            && state.lock().await.contains_item(&id)
+        if let Some(image) = fetch_thumbnail_image(&c.client, &url).await
+            && c.state.lock().await.contains_item(&id)
         {
-            let _ = event_tx.send(ManagerEvent::ThumbnailReady { id, image });
+            let _ = c.event_tx.send(ManagerEvent::ThumbnailReady { id, image });
         }
     });
 }
 
-async fn set_fetch_error(
-    dl_id: &str,
-    err_msg: &str,
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-) {
+async fn set_fetch_error(dl_id: &str, err_msg: &str, ctx: &EngineContext) {
     let item_copy = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let lang = guard.settings.language;
         guard.controls.remove(dl_id);
         guard.meta.remove(dl_id);
@@ -1124,18 +1050,14 @@ async fn set_fetch_error(
         drop(guard);
         copy
     };
-    let _ = event_tx.send(ManagerEvent::DownloadUpserted(item_copy));
+    let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(item_copy));
 }
 
-async fn pump_queue(
-    state: Arc<Mutex<EngineState>>,
-    client: Client,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
-) {
+/// Dequeues waiting downloads up to `max_concurrent_downloads` and spawns their worker tasks.
+async fn pump_queue(ctx: &EngineContext) {
     let mut to_start = Vec::new();
     {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let max_concurrent = guard.settings.max_concurrent_downloads.clamp(1, 3);
         let mut deferred = Vec::new();
         while guard.active_ids.len() < max_concurrent {
@@ -1177,11 +1099,10 @@ async fn pump_queue(
     }
 
     for (dl_id, item_copy, meta_snapshot, settings_snapshot, control) in to_start {
-        let _ = event_tx.send(ManagerEvent::DownloadUpserted(item_copy.clone()));
-        let st = Arc::clone(&state);
-        let cl = client.clone();
-        let tx = event_tx.clone();
-        let c_tx = cmd_tx.clone();
+        let _ = ctx
+            .event_tx
+            .send(ManagerEvent::DownloadUpserted(item_copy.clone()));
+        let c = ctx.clone();
         tokio::spawn(async move {
             run_download_worker(
                 dl_id,
@@ -1189,38 +1110,131 @@ async fn pump_queue(
                 meta_snapshot,
                 settings_snapshot,
                 control,
-                st,
-                cl,
-                tx,
-                c_tx,
+                c,
             )
             .await;
         });
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Builds a configured `yt-dlp` command for a single download attempt with progress templates,
+/// format/codec flags, optional player-client fallback, and background-window suppression.
+fn build_ytdlp_download_command(
+    ytdlp: &Path,
+    url: &str,
+    outtmpl: &str,
+    settings: &AppSettings,
+    attempt_idx: usize,
+    extractor_arg: Option<&str>,
+) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(ytdlp);
+    cmd.args([
+        "--progress",
+        "--newline",
+        "--no-color",
+        "--continue",
+        "--no-playlist",
+        "--no-warnings",
+        "--progress-template",
+        "download:SR_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s",
+        "--progress-template",
+        "postprocess:SR_POST|%(progress.status)s",
+        "--print",
+        "after_move:SR_FILE|%(filepath)s",
+        "-o",
+        outtmpl,
+    ]);
+    cmd.env("PYTHONUNBUFFERED", "1").kill_on_drop(true);
+
+    if attempt_idx > 0 {
+        cmd.arg("--no-cache-dir");
+    }
+    if let Some(arg) = extractor_arg {
+        cmd.args(["--extractor-args", arg]);
+    }
+    if let Some(ffmpeg) = resolve_ffmpeg_path() {
+        cmd.arg("--ffmpeg-location").arg(ffmpeg);
+    }
+
+    match settings.audio_format {
+        AudioFormat::Mp4 => {
+            let selector = if settings.bitrate == "720p" {
+                "bestvideo[height<=720]+bestaudio/best[height<=720]"
+            } else {
+                "bestvideo[height<=1080]+bestaudio/best[height<=1080]"
+            };
+            cmd.args(["-f", selector, "--merge-output-format", "mp4"]);
+        }
+        AudioFormat::Mp3 | AudioFormat::Ogg => {
+            let codec = if settings.audio_format == AudioFormat::Ogg {
+                "vorbis"
+            } else {
+                "mp3"
+            };
+            let quality = format!("{}K", settings.bitrate.replace("kbps", "").trim());
+            cmd.args([
+                "-f",
+                "bestaudio/best",
+                "-x",
+                "--audio-format",
+                codec,
+                "--audio-quality",
+                &quality,
+            ]);
+        }
+    }
+
+    cmd.arg("--")
+        .arg(url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_ytdlp_runtime_args(&mut cmd);
+    configure_background_command(&mut cmd);
+    cmd
+}
+
+/// Transitions a download item to `DownloadState::Converting` (idempotent) and notifies the UI.
+async fn emit_converting_state(
+    dl_id: &SharedString,
+    state: &Arc<Mutex<EngineState>>,
+    event_tx: &Sender<ManagerEvent>,
+) {
+    let bytes = {
+        let mut guard = state.lock().await;
+        guard.get_item_mut(dl_id).and_then(|item| {
+            if item.state == DownloadState::Converting {
+                return None;
+            }
+            item.state = DownloadState::Converting;
+            item.progress_percent = 100.0;
+            item.speed = SharedString::new_static("N/A");
+            item.eta = SharedString::new_static("00:00");
+            Some((item.downloaded_bytes, item.total_bytes))
+        })
+    };
+    if let Some((downloaded_bytes, total_bytes)) = bytes {
+        let _ = event_tx.send(ManagerEvent::DownloadProgress {
+            id: dl_id.clone(),
+            state: DownloadState::Converting,
+            progress_percent: 100.0,
+            downloaded_bytes,
+            total_bytes,
+            speed: SharedString::new_static("N/A"),
+            eta: SharedString::new_static("00:00"),
+        });
+    }
+}
+
 async fn run_download_worker(
     dl_id: SharedString,
     item_snapshot: DownloadItem,
     meta_snapshot: TrackMeta,
     settings: AppSettings,
     control: Arc<ActiveControl>,
-    state: Arc<Mutex<EngineState>>,
-    client: Client,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
+    ctx: EngineContext,
 ) {
     let Some(ytdlp) = resolve_ytdlp_path() else {
-        finish_with_error(
-            &dl_id,
-            &control,
-            "yt-dlp binary not found",
-            state,
-            event_tx,
-            cmd_tx,
-        )
-        .await;
+        finish_with_error(&dl_id, &control, "yt-dlp binary not found", &ctx).await;
         return;
     };
 
@@ -1246,80 +1260,24 @@ async fn run_download_worker(
     let mut last_err_msg = String::from("Download failed");
     let mut download_succeeded = false;
 
-    for (attempt_idx, extractor_arg) in client_strategies.iter().enumerate() {
+    for (attempt_idx, &extractor_arg) in client_strategies.iter().enumerate() {
         if control.is_cancelled() || control.is_paused() {
             break;
         }
 
-        let mut cmd = tokio::process::Command::new(&ytdlp);
-        cmd.args([
-            "--progress",
-            "--newline",
-            "--no-color",
-            "--continue",
-            "--no-playlist",
-            "--no-warnings",
-            "--progress-template",
-            "download:SR_PROG|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress._percent_str)s",
-            "--progress-template",
-            "postprocess:SR_POST|%(progress.status)s",
-            "--print",
-            "after_move:SR_FILE|%(filepath)s",
-            "-o",
+        let mut cmd = build_ytdlp_download_command(
+            &ytdlp,
+            &item_snapshot.url,
             &outtmpl,
-        ]);
-        cmd.env("PYTHONUNBUFFERED", "1").kill_on_drop(true);
-
-        if attempt_idx > 0 {
-            cmd.arg("--no-cache-dir");
-        }
-        if let Some(arg) = extractor_arg {
-            cmd.args(["--extractor-args", arg]);
-        }
-
-        if let Some(ffmpeg) = resolve_ffmpeg_path() {
-            cmd.arg("--ffmpeg-location").arg(ffmpeg);
-        }
-
-        match settings.audio_format {
-            AudioFormat::Mp4 => {
-                let selector = if settings.bitrate == "720p" {
-                    "bestvideo[height<=720]+bestaudio/best[height<=720]"
-                } else {
-                    "bestvideo[height<=1080]+bestaudio/best[height<=1080]"
-                };
-                cmd.args(["-f", selector, "--merge-output-format", "mp4"]);
-            }
-            AudioFormat::Mp3 | AudioFormat::Ogg => {
-                let codec = if settings.audio_format == AudioFormat::Ogg {
-                    "vorbis"
-                } else {
-                    "mp3"
-                };
-                let quality = format!("{}K", settings.bitrate.replace("kbps", "").trim());
-                cmd.args([
-                    "-f",
-                    "bestaudio/best",
-                    "-x",
-                    "--audio-format",
-                    codec,
-                    "--audio-quality",
-                    &quality,
-                ]);
-            }
-        }
-
-        cmd.arg("--")
-            .arg(&item_snapshot.url)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        apply_ytdlp_runtime_args(&mut cmd);
-        configure_background_command(&mut cmd);
+            &settings,
+            attempt_idx,
+            extractor_arg,
+        );
 
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
-                finish_with_error(&dl_id, &control, &e.to_string(), state, event_tx, cmd_tx).await;
+                finish_with_error(&dl_id, &control, &e.to_string(), &ctx).await;
                 return;
             }
         };
@@ -1342,8 +1300,8 @@ async fn run_download_worker(
         // Parse SR_PROG| / SR_POST| from BOTH stderr and stdout concurrently.
         let dl_id_err = dl_id.clone();
         let control_err = Arc::clone(&control);
-        let state_err = Arc::clone(&state);
-        let event_tx_err = event_tx.clone();
+        let state_err = Arc::clone(&ctx.state);
+        let event_tx_err = ctx.event_tx.clone();
         let last_emit_err = Arc::clone(&last_emit_ms);
 
         let stderr_task = tokio::spawn(async move {
@@ -1399,8 +1357,8 @@ async fn run_download_worker(
                 let _ = handle_progress_line(
                     &line,
                     &dl_id,
-                    &state,
-                    &event_tx,
+                    &ctx.state,
+                    &ctx.event_tx,
                     worker_start,
                     &last_emit_ms,
                 )
@@ -1437,7 +1395,7 @@ async fn run_download_worker(
     // Handle pause cleanly (keep .part files intact so --continue resumes seamlessly!)
     if control.is_paused() && !control.is_cancelled() {
         let item_copy = {
-            let mut guard = state.lock().await;
+            let mut guard = ctx.state.lock().await;
             let is_current = guard
                 .controls
                 .get(&dl_id)
@@ -1456,9 +1414,9 @@ async fn run_download_worker(
             }
         };
         if let Some(copy) = item_copy {
-            let _ = event_tx.send(ManagerEvent::DownloadUpserted(copy));
+            let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(copy));
         }
-        let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+        let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
         return;
     }
 
@@ -1466,7 +1424,7 @@ async fn run_download_worker(
     if control.is_cancelled() {
         cleanup_partial_files_async(output_dir, item_snapshot.title).await;
         {
-            let mut guard = state.lock().await;
+            let mut guard = ctx.state.lock().await;
             let is_current = guard
                 .controls
                 .get(&dl_id)
@@ -1477,12 +1435,12 @@ async fn run_download_worker(
                 guard.meta.remove(&dl_id);
             }
         }
-        let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+        let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
         return;
     }
 
     if !download_succeeded {
-        finish_with_error(&dl_id, &control, &last_err_msg, state, event_tx, cmd_tx).await;
+        finish_with_error(&dl_id, &control, &last_err_msg, &ctx).await;
         return;
     }
 
@@ -1504,9 +1462,7 @@ async fn run_download_worker(
             &dl_id,
             &control,
             "Downloaded file not found after conversion",
-            state,
-            event_tx,
-            cmd_tx,
+            &ctx,
         )
         .await;
         return;
@@ -1515,30 +1471,9 @@ async fn run_download_worker(
     // Embed cover art & metadata tags for MP3 / OGG if enabled
     if settings.embed_cover && matches!(settings.audio_format, AudioFormat::Mp3 | AudioFormat::Ogg)
     {
-        let should_emit = {
-            let mut guard = state.lock().await;
-            guard.get_item_mut(&dl_id).map(|item| {
-                item.state = DownloadState::Converting;
-                item.progress_percent = 100.0;
-                item.speed = SharedString::new_static("N/A");
-                item.eta = SharedString::new_static("00:00");
-                (item.downloaded_bytes, item.total_bytes)
-            })
-        };
-        if let Some((downloaded_bytes, total_bytes)) = should_emit {
-            let _ = event_tx.send(ManagerEvent::DownloadProgress {
-                id: dl_id.clone(),
-                state: DownloadState::Converting,
-                progress_percent: 100.0,
-                downloaded_bytes,
-                total_bytes,
-                speed: SharedString::new_static("N/A"),
-                eta: SharedString::new_static("00:00"),
-            });
-        }
-
+        emit_converting_state(&dl_id, &ctx.state, &ctx.event_tx).await;
         process_metadata_and_cover(
-            &client,
+            &ctx.client,
             Path::new(&final_path_str),
             settings.audio_format,
             settings.language,
@@ -1556,7 +1491,7 @@ async fn run_download_worker(
         .map_or(item_snapshot.total_bytes, |m| m.len());
 
     let completed_copy = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let is_current = guard
             .controls
             .get(&dl_id)
@@ -1577,21 +1512,19 @@ async fn run_download_worker(
     };
 
     if let Some(copy) = completed_copy {
-        let _ = event_tx.send(ManagerEvent::DownloadUpserted(copy));
+        let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(copy));
     }
-    let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+    let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
 }
 
 async fn finish_with_error(
     dl_id: &str,
     control: &Arc<ActiveControl>,
     err_msg: &str,
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
+    ctx: &EngineContext,
 ) {
     let item_copy = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let is_current = guard
             .controls
             .get(dl_id)
@@ -1610,18 +1543,14 @@ async fn finish_with_error(
         })
     };
     if let Some(copy) = item_copy {
-        let _ = event_tx.send(ManagerEvent::DownloadUpserted(copy));
+        let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(copy));
     }
-    let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+    let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
 }
 
-async fn pause_download(
-    dl_id: &str,
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-) {
+async fn pause_download(dl_id: &str, ctx: &EngineContext) {
     let (control, item_copy) = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let can_pause = guard
             .downloads
             .iter()
@@ -1645,18 +1574,13 @@ async fn pause_download(
     }
 
     if let Some(copy) = item_copy {
-        let _ = event_tx.send(ManagerEvent::DownloadUpserted(copy));
+        let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(copy));
     }
 }
 
-async fn resume_download(
-    dl_id: &SharedString,
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
-) {
+async fn resume_download(dl_id: &SharedString, ctx: &EngineContext) {
     let item_copy = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let copy = guard.get_item_mut(dl_id).and_then(|item| {
             if item.state != DownloadState::Paused {
                 return None;
@@ -1671,18 +1595,14 @@ async fn resume_download(
     };
 
     if let Some(copy) = item_copy {
-        let _ = event_tx.send(ManagerEvent::DownloadUpserted(copy));
+        let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(copy));
     }
-    let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+    let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
 }
 
-async fn start_all_downloads(
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
-) {
+async fn start_all_downloads(ctx: &EngineContext) {
     let (updated_list, started_any, lang) = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let lang = guard.settings.language;
         let mut started_ids = Vec::new();
         for item in &mut guard.downloads {
@@ -1701,22 +1621,19 @@ async fn start_all_downloads(
     };
 
     if started_any {
-        let _ = event_tx.send(ManagerEvent::DownloadsReplaced(updated_list));
-        let _ = event_tx.send(ManagerEvent::Toast(
-            tr("toast_all_started", lang).to_string(),
-        ));
-        let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+        let _ = ctx
+            .event_tx
+            .send(ManagerEvent::DownloadsReplaced(updated_list));
+        let _ = ctx
+            .event_tx
+            .send(ManagerEvent::Toast(t(lang).toast_all_started));
+        let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
     }
 }
 
-async fn cancel_download(
-    dl_id: &str,
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
-) {
+async fn cancel_download(dl_id: &str, ctx: &EngineContext) {
     let (control, item_copy, output_dir, title) = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let lang = guard.settings.language;
         let out_dir = PathBuf::from(&guard.settings.download_dir);
         guard.queue.retain(|x| x.as_ref() != dl_id);
@@ -1727,7 +1644,7 @@ async fn cancel_download(
         let copy = guard.get_item_mut(dl_id).map(|item| {
             title.clone_from(&item.title);
             item.state = DownloadState::Error;
-            item.error_msg = tr("canceled", lang).to_string();
+            item.error_msg = t(lang).state_canceled.to_string();
             item.clone()
         });
         drop(guard);
@@ -1743,21 +1660,17 @@ async fn cancel_download(
     }
 
     if let Some(copy) = item_copy {
-        let _ = event_tx.send(ManagerEvent::DownloadUpserted(copy));
+        let _ = ctx.event_tx.send(ManagerEvent::DownloadUpserted(copy));
     }
-    let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+    let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
 }
 
-async fn cancel_all_downloads(
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
-) {
+async fn cancel_all_downloads(ctx: &EngineContext) {
     let (controls, titles, output_dir, updated_list, lang) = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let lang = guard.settings.language;
         let out_dir = PathBuf::from(&guard.settings.download_dir);
-        let canceled_label = tr("canceled", lang).to_string();
+        let canceled_label = t(lang).state_canceled.to_string();
 
         let mut active_ids = Vec::new();
         let mut titles = Vec::new();
@@ -1792,28 +1705,23 @@ async fn cancel_all_downloads(
 
     if !titles.is_empty() {
         let _ = tokio::task::spawn_blocking(move || {
-            for title in &titles {
-                cleanup_partial_files(&output_dir, title);
-            }
+            cleanup_partial_files_batch(&output_dir, &titles);
         })
         .await;
     }
 
-    let _ = event_tx.send(ManagerEvent::DownloadsReplaced(updated_list));
-    let _ = event_tx.send(ManagerEvent::Toast(
-        tr("toast_all_cancelled", lang).to_string(),
-    ));
-    let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+    let _ = ctx
+        .event_tx
+        .send(ManagerEvent::DownloadsReplaced(updated_list));
+    let _ = ctx
+        .event_tx
+        .send(ManagerEvent::Toast(t(lang).toast_all_cancelled));
+    let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
 }
 
-async fn remove_download(
-    dl_id: &SharedString,
-    state: Arc<Mutex<EngineState>>,
-    event_tx: Sender<ManagerEvent>,
-    cmd_tx: Sender<ManagerCommand>,
-) {
+async fn remove_download(dl_id: &SharedString, ctx: &EngineContext) {
     let control = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         guard.queue.retain(|x| x != dl_id);
         guard.active_ids.remove(dl_id);
         guard.meta.remove(dl_id);
@@ -1825,13 +1733,15 @@ async fn remove_download(
         ctrl.signal_and_kill(true).await;
     }
 
-    let _ = event_tx.send(ManagerEvent::DownloadRemoved(dl_id.clone()));
-    let _ = cmd_tx.send(ManagerCommand::PumpQueue);
+    let _ = ctx
+        .event_tx
+        .send(ManagerEvent::DownloadRemoved(dl_id.clone()));
+    let _ = ctx.cmd_tx.send(ManagerCommand::PumpQueue);
 }
 
-async fn clear_finished(state: Arc<Mutex<EngineState>>, event_tx: Sender<ManagerEvent>) {
+async fn clear_finished(ctx: &EngineContext) {
     let remaining = {
-        let mut guard = state.lock().await;
+        let mut guard = ctx.state.lock().await;
         let finished_ids: HashSet<SharedString> = guard
             .downloads
             .iter()
@@ -1849,7 +1759,9 @@ async fn clear_finished(state: Arc<Mutex<EngineState>>, event_tx: Sender<Manager
         guard.downloads.clone()
     };
 
-    let _ = event_tx.send(ManagerEvent::DownloadsReplaced(remaining));
+    let _ = ctx
+        .event_tx
+        .send(ManagerEvent::DownloadsReplaced(remaining));
 }
 
 fn clean_alnum(s: &str) -> String {
@@ -1860,14 +1772,25 @@ fn clean_alnum(s: &str) -> String {
 }
 
 async fn cleanup_partial_files_async(output_dir: PathBuf, title: String) {
-    let _ = tokio::task::spawn_blocking(move || cleanup_partial_files(&output_dir, &title)).await;
+    let _ = tokio::task::spawn_blocking(move || cleanup_partial_files_batch(&output_dir, &[title]))
+        .await;
 }
 
-fn cleanup_partial_files(output_dir: &Path, title: &str) {
-    let prefix: String = clean_alnum(title).chars().take(15).collect();
-    if prefix.len() < 3 || !output_dir.exists() {
+/// Removes `.part`, `.ytdl`, and `.temp` leftovers for one or more cancelled tracks in a single
+/// directory pass (`O(N_files)` instead of re-reading the folder once per cancelled track).
+fn cleanup_partial_files_batch(output_dir: &Path, titles: &[String]) {
+    if !output_dir.exists() {
         return;
     }
+    let prefixes: Vec<String> = titles
+        .iter()
+        .map(|t| clean_alnum(t).chars().take(15).collect::<String>())
+        .filter(|p| p.len() >= 3)
+        .collect();
+    if prefixes.is_empty() {
+        return;
+    }
+
     if let Ok(entries) = std::fs::read_dir(output_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1876,7 +1799,11 @@ fn cleanup_partial_files(output_dir: &Path, title: &str) {
                     || e.eq_ignore_ascii_case("ytdl")
                     || e.eq_ignore_ascii_case("temp")
             });
-            if is_temp && clean_alnum(&entry.file_name().to_string_lossy()).contains(&prefix) {
+            if !is_temp {
+                continue;
+            }
+            let normalized = clean_alnum(&entry.file_name().to_string_lossy());
+            if prefixes.iter().any(|p| normalized.contains(p.as_str())) {
                 let _ = std::fs::remove_file(path);
             }
         }
@@ -2007,30 +1934,7 @@ async fn handle_progress_line(
 ) -> bool {
     let line = raw_line.trim();
     if line.starts_with("SR_POST|") {
-        let bytes = {
-            let mut guard = state.lock().await;
-            guard.get_item_mut(dl_id).and_then(|item| {
-                if item.state == DownloadState::Converting {
-                    return None;
-                }
-                item.state = DownloadState::Converting;
-                item.progress_percent = 100.0;
-                item.speed = SharedString::new_static("N/A");
-                item.eta = SharedString::new_static("00:00");
-                Some((item.downloaded_bytes, item.total_bytes))
-            })
-        };
-        if let Some((downloaded_bytes, total_bytes)) = bytes {
-            let _ = event_tx.send(ManagerEvent::DownloadProgress {
-                id: dl_id.clone(),
-                state: DownloadState::Converting,
-                progress_percent: 100.0,
-                downloaded_bytes,
-                total_bytes,
-                speed: SharedString::new_static("N/A"),
-                eta: SharedString::new_static("00:00"),
-            });
-        }
+        emit_converting_state(dl_id, state, event_tx).await;
         return true;
     }
 

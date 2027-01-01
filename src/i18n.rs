@@ -1,250 +1,142 @@
 use crate::settings::Language;
 
-pub fn tr(key: &str, lang: Language) -> &'static str {
-    match lang {
-        Language::De => match key {
-            "title" => "Val's YouTube Downloader",
-            "fetching" | "loading_details" => "Lade Details...",
-            "starting_download" => "Starte Download...",
-            "converting" => "Konvertiere...",
-            "done" => "✓ Fertig",
-            "error" => "Fehler",
-            "lang_lbl" => "Sprache:",
-            "format_lbl" => "Qualität (Format):",
-            "save_lbl" => "Speicherort:",
-            "theme_lbl" => "Farbschema:",
-            "save_btn" => "Speichern",
-            "cancel_btn" | "btn_cancel" => "Abbrechen",
-            "invalid_url" => "Bitte gib einen gültigen YouTube-Link ein.",
-            "browse" => "Durchsuchen",
-            "folder_select_title" => "Speicherort wählen",
-            "paste_btn" => "Link einfügen",
-            "paste_placeholder" => "Link einfügen...",
-            "queued" => "Wartend",
-            "empty_state_lbl" => "Füge einen YouTube-Link oben ein, um den Download zu starten.",
-            "btn_cancel_all" => "Alle abbrechen",
-            "btn_start" => "Starten",
-            "btn_start_all" => "Alle starten",
-            "btn_clear_list" => "Liste löschen",
-            "tab_general" => "Allgemein",
-            "tab_themes" => "Themes",
-            "tab_ytdlp" => "YT-DLP",
-            "tab_update" => "Update",
-            "tab_about" => "Info",
-            "themes_desc" => {
-                "Wähle das Erscheinungsbild der App. Änderungen werden sofort als Vorschau angezeigt."
-            }
-            "update_ytdlp_title" => "yt-dlp Aktualisierung",
-            "ytdlp_desc" => {
-                "yt-dlp wird zum Laden von YouTube-Videos und Playlists verwendet. Aktualisiere die Bibliothek, falls Downloads fehlschlagen."
-            }
-            "theme_light_card" => "Hell",
-            "theme_dark_card" => "Dunkel",
-            "theme_dark_blue_card" => "Indigo",
-            "update_btn" => "Aktualisieren",
-            "check_btn" => "Prüfen",
-            "installed_lbl" => "Installiert:",
-            "update_checking" => "Prüfe auf Updates...",
-            "update_up_to_date" => "Bibliothek ist aktuell.",
-            "update_available" => "Update verfügbar!",
-            "update_updating" => "Aktualisiere Bibliothek...",
-            "about_build_by" => "Entwickelt mit ❤️ von Valnahrok",
-            "about_support_btn" => "❤️ Unterstützen",
-            "concurrent_lbl" => "Gleichzeitige Downloads:",
-            "embed_cover_lbl" => "Cover-Art laden & einbetten (nur Audio):",
-            "canceled" => "Abgebrochen",
-            "paused" => "Pausiert",
-            "safe" => "Sicher",
-            "stable" => "Stabil",
-            "high" => "Hoch",
-            "very_high" => "Sehr Hoch",
-            "toast_all_cancelled" => "Alle Downloads abgebrochen.",
-            "toast_all_started" => "Download-Warteschlange gestartet.",
-            "toast_file_open_failed" => "Datei konnte nicht geöffnet werden.",
-            "toast_folder_open_failed" => "Ordner konnte nicht geöffnet werden.",
-            "toast_settings_saved" => "Einstellungen gespeichert!",
-            "startup_check_ytdlp" => "Prüfe yt-dlp Engine...",
-            "startup_install_ytdlp" => "Installiere yt-dlp...",
-            "startup_update_ytdlp" => "Update für yt-dlp verfügbar...",
-            "startup_check_ffmpeg" => "Prüfe FFmpeg...",
-            "startup_install_ffmpeg" => "Lade portables FFmpeg herunter...",
-            "startup_extract_ffmpeg" => "Entpacke FFmpeg...",
-            "startup_install_js" => "Lade JS-Runtime (Deno) für YouTube...",
-            "startup_init" => "Initialisiere Programm...",
-            "startup_done" => "Installation erfolgreich!",
-            "app_update_downloading_short" => "Lade Installer herunter und prüfe Integrität...",
-            "app_update_downloading_long" => {
-                "Lade Update herunter und prüfe Integrität... Die App startet danach automatisch neu."
-            }
-            "app_update_ready" => "Bereit zur automatischen Installation",
-            "app_update_release_notes" => "Release Notes",
-            "app_update_whats_new" => "Neuerungen (Release Notes)",
-            "app_update_no_notes" => {
-                "Für dieses Release wurden keine detaillierten Release Notes hinterlegt."
-            }
-            "app_update_later" => "Später",
-            "app_update_loading_btn" => "Lade...",
-            "app_update_install_btn" => "Aktualisieren & neu starten",
-            "app_update_installing_btn" => "Installiere...",
-            "app_update_uac_cancelled" => "Update abgebrochen oder UAC-Freigabe verweigert.",
-            "app_update_tab_title" => "App-Aktualisierung",
-            "app_update_tab_desc" => {
-                "Prüfe auf neue Versionen von Val's YouTube Downloader und sieh dir die gespeicherten Patchnotes an."
-            }
-            "app_update_check_btn" => "Nach Updates suchen",
-            "app_update_checking" => "Prüfe auf App-Updates...",
-            "app_update_patchnotes_title" => "Gespeicherte Patchnotes",
-            "app_update_badge_current" => "Aktuell",
-            "app_update_badge_new" => "Neu",
-            _ => "",
-        },
-        Language::En => match key {
-            "title" => "Val's YouTube Downloader",
-            "fetching" => "Fetching details...",
-            "starting_download" => "Starting download...",
-            "converting" => "Converting...",
-            "done" => "✓ Done",
-            "error" => "Error",
-            "lang_lbl" => "Language:",
-            "format_lbl" => "Format (Quality):",
-            "save_lbl" => "Save Location:",
-            "theme_lbl" => "Theme:",
-            "save_btn" => "Save",
-            "cancel_btn" | "btn_cancel" => "Cancel",
-            "invalid_url" => "Please enter a valid YouTube link.",
-            "browse" => "Browse",
-            "folder_select_title" => "Select Save Location",
-            "paste_btn" => "Insert Link",
-            "paste_placeholder" => "Insert Link...",
-            "queued" => "Queued",
-            "empty_state_lbl" => "Paste a YouTube link above to start downloading.",
-            "btn_cancel_all" => "Cancel All",
-            "btn_start" => "Start",
-            "btn_start_all" => "Start All",
-            "btn_clear_list" => "Clear List",
-            "tab_general" => "General",
-            "tab_themes" => "Themes",
-            "tab_ytdlp" => "YT-DLP",
-            "tab_update" | "update_btn" => "Update",
-            "tab_about" => "About",
-            "themes_desc" => "Choose the app's appearance. Changes are previewed immediately.",
-            "update_ytdlp_title" => "yt-dlp Update",
-            "ytdlp_desc" => {
-                "yt-dlp is used to fetch YouTube videos and playlists. Update the library if downloads start failing."
-            }
-            "theme_light_card" => "Light",
-            "theme_dark_card" => "Dark",
-            "theme_dark_blue_card" => "Indigo",
-            "check_btn" => "Check",
-            "installed_lbl" => "Installed:",
-            "update_checking" => "Checking for updates...",
-            "update_up_to_date" => "Library is up to date.",
-            "update_available" => "Update available!",
-            "update_updating" => "Updating library...",
-            "about_build_by" => "Developed with ❤️ by Valnahrok",
-            "about_support_btn" => "❤️ Support",
-            "concurrent_lbl" => "Concurrent downloads:",
-            "embed_cover_lbl" => "Fetch & embed cover art (audio only):",
-            "canceled" => "Canceled",
-            "paused" => "Paused",
-            "loading_details" => "Loading details...",
-            "safe" => "Safe",
-            "stable" => "Stable",
-            "high" => "High",
-            "very_high" => "Very High",
-            "toast_all_cancelled" => "All downloads canceled.",
-            "toast_all_started" => "Download queue started.",
-            "toast_file_open_failed" => "File could not be opened.",
-            "toast_folder_open_failed" => "Folder could not be opened.",
-            "toast_settings_saved" => "Settings saved!",
-            "startup_check_ytdlp" => "Checking yt-dlp engine...",
-            "startup_install_ytdlp" => "Installing yt-dlp...",
-            "startup_update_ytdlp" => "Update available for yt-dlp...",
-            "startup_check_ffmpeg" => "Checking FFmpeg...",
-            "startup_install_ffmpeg" => "Downloading portable FFmpeg...",
-            "startup_extract_ffmpeg" => "Extracting FFmpeg...",
-            "startup_install_js" => "Downloading JS runtime (Deno) for YouTube...",
-            "startup_init" => "Initializing app...",
-            "startup_done" => "Installation complete!",
-            "app_update_downloading_short" => "Downloading installer and verifying integrity...",
-            "app_update_downloading_long" => {
-                "Downloading update and verifying integrity... The app will restart automatically afterwards."
-            }
-            "app_update_ready" => "Ready for automatic installation",
-            "app_update_release_notes" => "Release Notes",
-            "app_update_whats_new" => "What's New (Release Notes)",
-            "app_update_no_notes" => "No detailed release notes were provided for this release.",
-            "app_update_later" => "Later",
-            "app_update_loading_btn" => "Downloading...",
-            "app_update_install_btn" => "Update & Restart",
-            "app_update_installing_btn" => "Installing...",
-            "app_update_uac_cancelled" => "Update cancelled or administrator approval declined.",
-            "app_update_tab_title" => "App Update",
-            "app_update_tab_desc" => {
-                "Check for new versions of Val's YouTube Downloader and view saved patch notes."
-            }
-            "app_update_check_btn" => "Check for Updates",
-            "app_update_checking" => "Checking for app updates...",
-            "app_update_patchnotes_title" => "Saved Patch Notes",
-            "app_update_badge_current" => "Current",
-            "app_update_badge_new" => "New",
-            _ => "",
-        },
-    }
+include!(concat!(env!("OUT_DIR"), "/i18n_generated.rs"));
+
+/// Zero-allocation compile-time static locale table backed by `locales/*.json`.
+#[inline]
+pub const fn t(lang: Language) -> &'static Strings {
+    strings(lang)
 }
 
+#[inline]
+fn fmt1(template: &str, key: &str, value: &str) -> String {
+    template.replace(key, value)
+}
+
+#[allow(clippy::literal_string_with_formatting_args)]
+const PH_ERROR: &str = "{error}";
+#[allow(clippy::literal_string_with_formatting_args)]
+const PH_VERSION: &str = "{version}";
+#[allow(clippy::literal_string_with_formatting_args)]
+const PH_SIZE: &str = "{size}";
+
 pub fn tr_fetch_error(lang: Language, err: &str) -> String {
-    match lang {
-        Language::De => format!("Details konnten nicht geladen werden: {err}"),
-        Language::En => format!("Failed to fetch details: {err}"),
-    }
+    fmt1(t(lang).err_fetch_tpl, PH_ERROR, err)
 }
 
 pub fn tr_download_error(lang: Language, err: &str) -> String {
-    match lang {
-        Language::De => format!("Download-Fehler: {err}"),
-        Language::En => format!("Download error: {err}"),
-    }
+    fmt1(t(lang).err_download_tpl, PH_ERROR, err)
 }
 
 pub fn tr_update_finished(lang: Language, version: &str) -> String {
-    match lang {
-        Language::De => format!("Erfolgreich aktualisiert!\nNeue Version: v{version}"),
-        Language::En => format!("Successfully updated!\nNew version: v{version}"),
-    }
+    fmt1(t(lang).ytdlp_finished_tpl, PH_VERSION, version)
 }
 
 pub fn tr_update_error(lang: Language, error: &str) -> String {
-    match lang {
-        Language::De => format!("Aktualisierung fehlgeschlagen!\nFehler: {error}"),
-        Language::En => format!("Update failed!\nError: {error}"),
-    }
+    fmt1(t(lang).ytdlp_error_tpl, PH_ERROR, error)
 }
 
 pub fn tr_app_update_available(lang: Language, version: &str) -> String {
-    match lang {
-        Language::De => format!("Update v{version} verfügbar"),
-        Language::En => format!("Update v{version} available"),
-    }
+    fmt1(t(lang).updater_available_tpl, PH_VERSION, version)
 }
 
 pub fn tr_app_update_ready_size(lang: Language, size_label: &str) -> String {
-    match lang {
-        Language::De => format!("Bereit zur automatischen Installation ({size_label})"),
-        Language::En => format!("Ready for automatic installation ({size_label})"),
-    }
+    fmt1(t(lang).updater_ready_size_tpl, PH_SIZE, size_label)
 }
 
 pub fn tr_app_update_failed(lang: Language, error: &str) -> String {
-    match lang {
-        Language::De => format!("Update fehlgeschlagen: {error}"),
-        Language::En => format!("Update failed: {error}"),
-    }
+    fmt1(t(lang).updater_failed_tpl, PH_ERROR, error)
 }
 
 pub fn tr_app_update_up_to_date(lang: Language, version: &str) -> String {
-    match lang {
-        Language::De => format!("Val's YouTube Downloader ist aktuell (v{version})."),
-        Language::En => format!("Val's YouTube Downloader is up to date (v{version})."),
+    fmt1(t(lang).updater_up_to_date_tpl, PH_VERSION, version)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn locale_json_files_have_matching_keys_and_at_most_five_patchnotes() {
+        let en_raw = include_str!("../locales/en.json");
+        let de_raw = include_str!("../locales/de.json");
+        let en: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(en_raw).expect("valid en.json");
+        let de: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(de_raw).expect("valid de.json");
+
+        let en_keys: BTreeSet<&str> = en.keys().map(String::as_str).collect();
+        let de_keys: BTreeSet<&str> = de.keys().map(String::as_str).collect();
+        assert_eq!(en_keys, de_keys, "en.json and de.json keys must match 1:1");
+
+        for (file_label, map) in [("en.json", &en), ("de.json", &de)] {
+            for (k, v) in map {
+                if k == "patchnotes" {
+                    let arr = v.as_array().expect("patchnotes must be an array");
+                    assert!(
+                        !arr.is_empty() && arr.len() <= 5,
+                        "{file_label}: patchnotes must contain 1..=5 entries (got {})",
+                        arr.len()
+                    );
+                    continue;
+                }
+                let s = v.as_str().expect("string value in locale json");
+                assert!(!s.trim().is_empty(), "empty value in {file_label} for {k}");
+            }
+        }
+
+        let en_notes = patchnotes(Language::En);
+        let de_notes = patchnotes(Language::De);
+        assert_eq!(
+            en_notes.len(),
+            en["patchnotes"].as_array().unwrap().len(),
+            "en patchnotes should not be silently truncated"
+        );
+        assert_eq!(en_notes.len(), de_notes.len());
+        for (e, d) in en_notes.iter().zip(de_notes.iter()) {
+            assert_eq!(e.tag, d.tag);
+            assert_eq!(e.date, d.date);
+            assert!(!e.items.is_empty() && !d.items.is_empty());
+        }
+
+        for lang in [Language::En, Language::De] {
+            let s = t(lang);
+            assert!(s.err_fetch_tpl.contains(PH_ERROR));
+            assert!(s.err_download_tpl.contains(PH_ERROR));
+            assert!(s.ytdlp_error_tpl.contains(PH_ERROR));
+            assert!(s.updater_failed_tpl.contains(PH_ERROR));
+            assert!(s.ytdlp_finished_tpl.contains(PH_VERSION));
+            assert!(s.updater_available_tpl.contains(PH_VERSION));
+            assert!(s.updater_up_to_date_tpl.contains(PH_VERSION));
+            assert!(s.updater_ready_size_tpl.contains(PH_SIZE));
+        }
+    }
+
+    #[test]
+    fn i18n_formatters_interpolate_cleanly_for_both_languages() {
+        assert_eq!(
+            tr_app_update_available(Language::De, "1.2.0"),
+            "Update v1.2.0 verfügbar"
+        );
+        assert_eq!(
+            tr_app_update_available(Language::En, "1.2.0"),
+            "Update v1.2.0 available"
+        );
+        assert_eq!(
+            tr_app_update_up_to_date(Language::De, "1.1.0"),
+            "Val's YouTube Downloader ist aktuell (v1.1.0)."
+        );
+        assert_eq!(
+            tr_app_update_up_to_date(Language::En, "1.1.0"),
+            "Val's YouTube Downloader is up to date (v1.1.0)."
+        );
+        assert!(tr_app_update_ready_size(Language::De, "7.5 MB").contains("7.5 MB"));
+        assert!(tr_app_update_ready_size(Language::En, "7.5 MB").contains("7.5 MB"));
+        assert!(tr_fetch_error(Language::En, "timeout").contains("timeout"));
+        assert!(tr_download_error(Language::De, "aborted").contains("aborted"));
+        assert!(tr_update_finished(Language::En, "2027.01.01").contains("2027.01.01"));
+        assert!(tr_update_error(Language::De, "network").contains("network"));
+        assert!(tr_app_update_failed(Language::En, "404").contains("404"));
     }
 }

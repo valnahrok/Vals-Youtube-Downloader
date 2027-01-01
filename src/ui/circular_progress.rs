@@ -9,7 +9,7 @@ use gpui::{
 use crate::downloader::DownloadState;
 use crate::theme::Theme;
 
-/// GPU-accelerated 36x36 circular progress ring / indeterminate spinner matching CircularProgress.js.
+/// GPU-accelerated 36x36 circular progress ring and indeterminate spinner drawn via GPUI canvas.
 pub fn render_circular_progress(
     id: &str,
     percent: f32,
@@ -35,6 +35,7 @@ pub fn render_circular_progress(
                 anim_id,
                 Animation::new(Duration::from_millis(1400)).repeat(),
                 move |this, delta| {
+                    // Rotate a fixed 122° arc starting at 12 o'clock (-π/2)
                     let start_angle = delta.mul_add(TAU, -std::f32::consts::FRAC_PI_2);
                     let sweep_angle = TAU * 0.34;
                     this.child(paint_ring_canvas(
@@ -75,6 +76,7 @@ pub fn render_circular_progress(
     }
 }
 
+/// Paints the background track ring and foreground arc in a single GPUI canvas pass.
 fn paint_ring_canvas(
     track_color: Hsla,
     accent_color: Hsla,
@@ -88,12 +90,12 @@ fn paint_ring_canvas(
             let center_y = f32::from(bounds.size.height).mul_add(0.5, f32::from(bounds.origin.y));
             let radius = 14.5_f32;
 
-            // Background full ring
+            // Background full track ring
             if let Some(bg_path) = build_arc_path(center_x, center_y, radius, 0.0, TAU, 40) {
                 window.paint_path(bg_path, track_color);
             }
 
-            // Foreground progress / spinner arc
+            // Foreground progress / spinner arc (segment count scales smoothly with arc length)
             if sweep_angle > 0.01 {
                 let segments = ((sweep_angle / TAU) * 48.0).ceil().clamp(6.0, 48.0) as usize;
                 if let Some(fg_path) = build_arc_path(

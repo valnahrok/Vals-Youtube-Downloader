@@ -1,9 +1,12 @@
 use std::borrow::Cow;
 
-use gpui::{Context, FontWeight, ObjectFit, SharedString, div, img, prelude::*, px, rgba, svg};
+use gpui::{
+    ClickEvent, Context, FontWeight, Hsla, ObjectFit, SharedString, Window, div, img, prelude::*,
+    px, rgba, svg,
+};
 
 use crate::downloader::{DownloadItem, DownloadState};
-use crate::i18n::tr;
+use crate::i18n::t;
 use crate::settings::{AudioFormat, Language};
 use crate::theme::Theme;
 use crate::ui::app_view::ValsDownloaderApp;
@@ -42,13 +45,14 @@ pub fn format_bytes(bytes: u64) -> String {
 }
 
 pub fn format_subtitle(item: &DownloadItem, lang: Language) -> Cow<'static, str> {
+    let s = t(lang);
     match item.state {
-        DownloadState::Fetching => Cow::Borrowed(tr("fetching", lang)),
-        DownloadState::Queued => Cow::Borrowed(tr("queued", lang)),
-        DownloadState::Paused => Cow::Borrowed(tr("paused", lang)),
-        DownloadState::Converting => Cow::Borrowed(tr("converting", lang)),
+        DownloadState::Fetching => Cow::Borrowed(s.state_fetching),
+        DownloadState::Queued => Cow::Borrowed(s.state_queued),
+        DownloadState::Paused => Cow::Borrowed(s.state_paused),
+        DownloadState::Converting => Cow::Borrowed(s.state_converting),
         DownloadState::Error => {
-            let prefix = tr("error", lang);
+            let prefix = s.common_error;
             if item.error_msg.is_empty() {
                 Cow::Borrowed(prefix)
             } else {
@@ -57,7 +61,7 @@ pub fn format_subtitle(item: &DownloadItem, lang: Language) -> Cow<'static, str>
         }
         DownloadState::Downloading => {
             if item.downloaded_bytes == 0 && item.total_bytes == 0 && item.progress_percent <= 0.0 {
-                return Cow::Borrowed(tr("starting_download", lang));
+                return Cow::Borrowed(s.state_starting_download);
             }
             let dl_size = format_bytes(item.downloaded_bytes);
             let size_str = if item.total_bytes > 0 {
@@ -98,6 +102,39 @@ pub fn format_subtitle(item: &DownloadItem, lang: Language) -> Cow<'static, str>
             ))
         }
     }
+}
+
+/// Reusable 28x28 action icon button used in download rows (pause, resume, cancel, folder, delete).
+#[allow(clippy::too_many_arguments)]
+fn render_row_icon_button(
+    prefix: &str,
+    item_id: &str,
+    icon_path: &'static str,
+    icon_size: f32,
+    idle_color: Hsla,
+    hover_color: Hsla,
+    hover_bg: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let grp = SharedString::from(format!("grp-{prefix}-{item_id}"));
+    div()
+        .id(SharedString::from(format!("{prefix}-{item_id}")))
+        .group(grp.clone())
+        .size(px(28.0))
+        .rounded(px(6.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .on_click(on_click)
+        .child(
+            svg()
+                .path(icon_path)
+                .size(px(icon_size))
+                .text_color(idle_color)
+                .group_hover(grp, move |s| s.text_color(hover_color)),
+        )
 }
 
 pub fn render_download_row(
@@ -207,10 +244,11 @@ pub fn render_download_row(
     }
 
     if is_finished && !is_hovered {
+        let s = t(lang);
         let (status_text, status_color) = if is_completed {
-            (tr("done", lang), theme.status_done)
+            (s.common_done, theme.status_done)
         } else {
-            (tr("error", lang), theme.status_error)
+            (s.common_error, theme.status_error)
         };
         right = right.child(
             div()
@@ -233,133 +271,68 @@ pub fn render_download_row(
     if item.state.is_active() {
         if item.state == DownloadState::Downloading {
             let id_pause = dl_id.clone();
-            let grp = SharedString::from(format!("grp-pause-{}", item.id));
-            actions = actions.child(
-                div()
-                    .id(SharedString::from(format!("pause-{}", item.id)))
-                    .group(grp.clone())
-                    .size(px(28.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(accent_hover_bg))
-                    .on_click(cx.listener(move |this, _, _, _| {
-                        this.pause_download(id_pause.clone());
-                    }))
-                    .child(
-                        svg()
-                            .path("icons/pause.svg")
-                            .size(px(13.0))
-                            .text_color(muted)
-                            .group_hover(grp, move |s| s.text_color(accent_cyan)),
-                    ),
-            );
+            actions = actions.child(render_row_icon_button(
+                "pause",
+                &item.id,
+                "icons/pause.svg",
+                13.0,
+                muted,
+                accent_cyan,
+                accent_hover_bg,
+                cx.listener(move |this, _, _, _| this.pause_download(id_pause.clone())),
+            ));
         } else if item.state == DownloadState::Paused {
             let id_resume = dl_id.clone();
-            let grp = SharedString::from(format!("grp-resume-{}", item.id));
-            actions = actions.child(
-                div()
-                    .id(SharedString::from(format!("resume-{}", item.id)))
-                    .group(grp.clone())
-                    .size(px(28.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(accent_hover_bg))
-                    .on_click(cx.listener(move |this, _, _, _| {
-                        this.resume_download(id_resume.clone());
-                    }))
-                    .child(
-                        svg()
-                            .path("icons/play.svg")
-                            .size(px(13.0))
-                            .text_color(muted)
-                            .group_hover(grp, move |s| s.text_color(accent_cyan)),
-                    ),
-            );
+            actions = actions.child(render_row_icon_button(
+                "resume",
+                &item.id,
+                "icons/play.svg",
+                13.0,
+                muted,
+                accent_cyan,
+                accent_hover_bg,
+                cx.listener(move |this, _, _, _| this.resume_download(id_resume.clone())),
+            ));
         }
 
         let id_cancel = dl_id.clone();
-        let grp = SharedString::from(format!("grp-cancel-{}", item.id));
-        actions = actions.child(
-            div()
-                .id(SharedString::from(format!("cancel-{}", item.id)))
-                .group(grp.clone())
-                .size(px(28.0))
-                .rounded(px(6.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(err_bg))
-                .on_click(cx.listener(move |this, _, _, _| {
-                    this.cancel_download(id_cancel.clone());
-                }))
-                .child(
-                    svg()
-                        .path("icons/xmark.svg")
-                        .size(px(14.0))
-                        .text_color(muted)
-                        .group_hover(grp, move |s| s.text_color(err_color)),
-                ),
-        );
+        actions = actions.child(render_row_icon_button(
+            "cancel",
+            &item.id,
+            "icons/xmark.svg",
+            14.0,
+            muted,
+            err_color,
+            err_bg,
+            cx.listener(move |this, _, _, _| this.cancel_download(id_cancel.clone())),
+        ));
     } else if is_finished && is_hovered {
         if is_completed {
             let id_folder = dl_id.clone();
-            let grp = SharedString::from(format!("grp-folder-{}", item.id));
-            actions = actions.child(
-                div()
-                    .id(SharedString::from(format!("folder-{}", item.id)))
-                    .group(grp.clone())
-                    .size(px(28.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(accent_hover_bg))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_folder(&id_folder, cx);
-                    }))
-                    .child(
-                        svg()
-                            .path("icons/folder.svg")
-                            .size(px(14.0))
-                            .text_color(muted)
-                            .group_hover(grp, move |s| s.text_color(accent_cyan)),
-                    ),
-            );
+            actions = actions.child(render_row_icon_button(
+                "folder",
+                &item.id,
+                "icons/folder.svg",
+                14.0,
+                muted,
+                accent_cyan,
+                accent_hover_bg,
+                cx.listener(move |this, _, _, cx| this.open_folder(&id_folder, cx)),
+            ));
         }
 
         if is_completed || is_error {
             let id_remove = dl_id.clone();
-            let grp = SharedString::from(format!("grp-remove-{}", item.id));
-            actions = actions.child(
-                div()
-                    .id(SharedString::from(format!("remove-{}", item.id)))
-                    .group(grp.clone())
-                    .size(px(28.0))
-                    .rounded(px(6.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(err_bg))
-                    .on_click(cx.listener(move |this, _, _, _| {
-                        this.remove_download(id_remove.clone());
-                    }))
-                    .child(
-                        svg()
-                            .path("icons/trash.svg")
-                            .size(px(14.0))
-                            .text_color(muted)
-                            .group_hover(grp, move |s| s.text_color(err_color)),
-                    ),
-            );
+            actions = actions.child(render_row_icon_button(
+                "remove",
+                &item.id,
+                "icons/trash.svg",
+                14.0,
+                muted,
+                err_color,
+                err_bg,
+                cx.listener(move |this, _, _, _| this.remove_download(id_remove.clone())),
+            ));
         }
     }
 

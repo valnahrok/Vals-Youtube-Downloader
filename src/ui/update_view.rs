@@ -4,10 +4,10 @@ use gpui::{
 };
 
 use crate::app_updater::{
-    CURRENT_VERSION, CachedReleaseNote, UpdateReleaseInfo, builtin_current_patchnote,
-    format_bytes_mb, localized_release_notes, release_notes_preview, strip_inline_markdown,
+    CURRENT_VERSION, UpdateReleaseInfo, format_bytes_mb, localized_release_notes,
+    release_notes_preview, strip_inline_markdown,
 };
-use crate::i18n::{tr, tr_app_update_available, tr_app_update_ready_size};
+use crate::i18n::{t, tr_app_update_available, tr_app_update_ready_size};
 use crate::settings::{Language, ThemeMode};
 use crate::theme::Theme;
 use crate::ui::app_view::ValsDownloaderApp;
@@ -22,7 +22,7 @@ pub enum AppUpdateCheckState {
 }
 
 /// Encapsulates all UI state for the in-app auto-updater pill, release notes modal,
-/// and the Options Update tab (including cached patch notes history).
+/// and the Options Update tab.
 pub struct AppUpdateState {
     pub release: Option<UpdateReleaseInfo>,
     pub banner_dismissed: bool,
@@ -30,7 +30,6 @@ pub struct AppUpdateState {
     pub downloading: bool,
     pub error: Option<String>,
     pub check_state: AppUpdateCheckState,
-    pub patchnotes: Vec<CachedReleaseNote>,
     pub notes_scroll_handle: ScrollHandle,
 }
 
@@ -43,7 +42,6 @@ impl AppUpdateState {
             downloading: false,
             error: None,
             check_state: AppUpdateCheckState::Idle,
-            patchnotes: vec![builtin_current_patchnote()],
             notes_scroll_handle: ScrollHandle::new(),
         }
     }
@@ -63,7 +61,7 @@ impl AppUpdateState {
     }
 }
 
-pub fn render_markdown_note_line(
+fn render_markdown_note_line(
     line: &str,
     accent: gpui::Hsla,
     text_main: gpui::Hsla,
@@ -79,7 +77,7 @@ pub fn render_markdown_note_line(
             .text_size(px(12.2))
             .font_weight(FontWeight::BOLD)
             .text_color(text_main)
-            .child(strip_inline_markdown(heading.trim()))
+            .child(strip_inline_markdown(heading.trim()).into_owned())
             .into_any_element();
     }
 
@@ -106,7 +104,7 @@ pub fn render_markdown_note_line(
                     .min_w_0()
                     .text_size(px(12.0))
                     .text_color(text_muted)
-                    .child(strip_inline_markdown(bullet.trim())),
+                    .child(strip_inline_markdown(bullet.trim()).into_owned()),
             )
             .into_any_element();
     }
@@ -114,7 +112,7 @@ pub fn render_markdown_note_line(
     div()
         .text_size(px(12.0))
         .text_color(text_muted)
-        .child(strip_inline_markdown(line))
+        .child(strip_inline_markdown(line).into_owned())
         .into_any_element()
 }
 
@@ -122,26 +120,26 @@ fn update_pill_subtitle(
     error: Option<&str>,
     downloading: bool,
     release_notes: &str,
-    size_label: &str,
+    size_label: Option<&str>,
     lang: Language,
 ) -> String {
+    let s = t(lang);
     if let Some(err) = error {
         return err.to_string();
     }
     if downloading {
-        return tr("app_update_downloading_short", lang).to_string();
+        return s.updater_downloading_short.to_string();
     }
     if let Some(line) = release_notes_preview(release_notes, lang) {
-        return if size_label.is_empty() {
-            line
-        } else {
-            format!("{line} • {size_label}")
+        return match size_label {
+            Some(sz) => format!("{line} • {sz}"),
+            None => line,
         };
     }
-    if !size_label.is_empty() {
-        return tr_app_update_ready_size(lang, size_label);
-    }
-    tr("app_update_ready", lang).to_string()
+    size_label.map_or_else(
+        || s.updater_ready.to_string(),
+        |sz| tr_app_update_ready_size(lang, sz),
+    )
 }
 
 /// Compact bottom-edge notification pill styled for Dark Blue, Charcoal, and Light themes.
@@ -153,11 +151,18 @@ pub fn render_update_pill(
     mode: ThemeMode,
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
+    let s = t(lang);
     let downloading = state.downloading;
     let error = state.error.as_deref();
     let size_label = format_bytes_mb(info.installer_size);
     let version_text = tr_app_update_available(lang, &info.version);
-    let sub_text = update_pill_subtitle(error, downloading, &info.release_notes, &size_label, lang);
+    let sub_text = update_pill_subtitle(
+        error,
+        downloading,
+        &info.release_notes,
+        size_label.as_deref(),
+        lang,
+    );
 
     let mut pill_bg = theme.bg_card_solid;
     pill_bg.a = 0.98;
@@ -288,7 +293,7 @@ pub fn render_update_pill(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.open_update_notes_modal(cx);
                                 }))
-                                .child(tr("app_update_release_notes", lang)),
+                                .child(s.updater_release_notes_btn),
                         )
                         .child(
                             div()
@@ -325,9 +330,9 @@ pub fn render_update_pill(
                                         .text_color(accent),
                                 )
                                 .child(if downloading {
-                                    tr("app_update_loading_btn", lang)
+                                    s.updater_loading_btn
                                 } else {
-                                    tr("update_btn", lang)
+                                    s.common_update
                                 }),
                         )
                         .when(!downloading, |d| {
@@ -369,17 +374,18 @@ pub fn render_update_notes_modal(
     mode: ThemeMode,
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
+    let s = t(lang);
     let downloading = state.downloading;
     let size_label = format_bytes_mb(info.installer_size);
     let has_checksum = info.checksums_url.is_some();
     let header_title = tr_app_update_available(lang, &info.version);
     let version_transition = format!("v{CURRENT_VERSION}  →  v{}", info.version);
     let localized_notes = localized_release_notes(&info.release_notes, lang);
-    let notes_lines: Vec<&str> = localized_notes
+    let mut notes_lines = localized_notes
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .collect();
+        .peekable();
 
     let mut modal_bg = theme.bg_card_solid;
     modal_bg.a = 1.0;
@@ -498,12 +504,12 @@ pub fn render_update_notes_modal(
                                                 .text_color(accent)
                                                 .child(version_transition),
                                         )
-                                        .when(!size_label.is_empty(), |row| {
+                                        .when_some(size_label, |row, sz| {
                                             row.child(
                                                 div()
                                                     .text_size(px(11.0))
                                                     .text_color(text_muted)
-                                                    .child(size_label),
+                                                    .child(sz),
                                             )
                                         })
                                         .when(has_checksum, |row| {
@@ -535,7 +541,7 @@ pub fn render_update_notes_modal(
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_muted)
-                                .child(tr("app_update_whats_new", lang)),
+                                .child(s.updater_whats_new),
                         )
                         .child(
                             div()
@@ -552,18 +558,18 @@ pub fn render_update_notes_modal(
                                 .flex()
                                 .flex_col()
                                 .gap(px(5.0))
-                                .child(if notes_lines.is_empty() {
+                                .child(if notes_lines.peek().is_none() {
                                     div()
                                         .text_size(px(12.0))
                                         .text_color(text_muted)
-                                        .child(tr("app_update_no_notes", lang))
+                                        .child(s.updater_no_notes)
                                         .into_any_element()
                                 } else {
                                     div()
                                         .flex()
                                         .flex_col()
                                         .gap(px(5.0))
-                                        .children(notes_lines.iter().map(|line| {
+                                        .children(notes_lines.map(|line| {
                                             render_markdown_note_line(
                                                 line, accent, text_main, text_muted,
                                             )
@@ -598,7 +604,7 @@ pub fn render_update_notes_modal(
                             .border_color(accent.opacity(0.45))
                             .text_size(px(12.0))
                             .text_color(accent)
-                            .child(tr("app_update_downloading_long", lang)),
+                            .child(s.updater_downloading_long),
                     )
                 })
                 // Footer Buttons
@@ -631,7 +637,7 @@ pub fn render_update_notes_modal(
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_main)
-                                .child(tr("app_update_later", lang)),
+                                .child(s.common_later),
                         )
                         .child(
                             div()
@@ -668,9 +674,9 @@ pub fn render_update_notes_modal(
                                         .text_color(accent),
                                 )
                                 .child(if downloading {
-                                    tr("app_update_installing_btn", lang)
+                                    s.updater_installing_btn
                                 } else {
-                                    tr("app_update_install_btn", lang)
+                                    s.updater_install_btn
                                 }),
                         ),
                 ),

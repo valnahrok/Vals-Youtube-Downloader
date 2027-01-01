@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -5,39 +6,22 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
 use reqwest::{Client, Response, Url};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tokio::io::{AsyncWriteExt, BufWriter};
 
-use crate::settings::{Language, app_data_dir};
+use crate::settings::Language;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const GITHUB_RELEASES_LIST_URL: &str =
-    "https://api.github.com/repos/valnahrok/Vals-Youtube-Downloader/releases?per_page=10";
+const GITHUB_LATEST_RELEASE_URL: &str =
+    "https://api.github.com/repos/valnahrok/Vals-Youtube-Downloader/releases/latest";
 const UPDATE_USER_AGENT: &str = concat!("VYTD/", env!("CARGO_PKG_VERSION"));
 const MAX_RELEASE_JSON_BYTES: usize = 512 * 1024;
 const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 128 * 1024 * 1024;
 const MIN_INSTALLER_BYTES: u64 = 1024;
-const MAX_CACHED_RELEASES: usize = 10;
 const IO_BUF_CAPACITY: usize = 64 * 1024;
 const TEMP_DIR_PREFIX: &str = "vytd-update-";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdateCheckOutcome {
-    pub latest_update: Option<UpdateReleaseInfo>,
-    pub patchnotes: Vec<CachedReleaseNote>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CachedReleaseNote {
-    pub tag_name: String,
-    pub name: String,
-    #[serde(default)]
-    pub published_at: String,
-    #[serde(default)]
-    pub body: String,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateReleaseInfo {
@@ -52,10 +36,6 @@ pub struct UpdateReleaseInfo {
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    published_at: Option<String>,
     #[serde(default)]
     body: Option<String>,
     #[serde(default)]
@@ -104,8 +84,12 @@ fn has_exe_extension(name: &str) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
 }
 
-/// Strips bold (`**`) and inline-code (`` ` ``) markdown markers in a single pass.
-pub fn strip_inline_markdown(input: &str) -> String {
+/// Strips bold (`**`) and inline-code (`` ` ``) markdown markers in a single pass,
+/// borrowing directly with zero allocation when no markers are present.
+pub fn strip_inline_markdown(input: &str) -> Cow<'_, str> {
+    if !input.contains('`') && !input.contains("**") {
+        return Cow::Borrowed(input);
+    }
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -118,7 +102,7 @@ pub fn strip_inline_markdown(input: &str) -> String {
         }
         out.push(ch);
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Validates that a download URL strictly uses HTTPS and points to an official GitHub host.
@@ -195,22 +179,14 @@ pub fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// Returns `true` if `candidate` is strictly newer than `current`.
-pub fn is_newer_version(current: &str, candidate: &str) -> bool {
-    match (parse_semver(current), parse_semver(candidate)) {
-        (Some(cur), Some(cand)) => cand > cur,
-        _ => false,
-    }
-}
-
-/// Formats a byte size cleanly for the update UI (e.g. `7.3 MB`).
+/// Formats a byte size cleanly for the update UI (e.g. `7.3 MB`), or `None` when unknown (`0`).
 #[allow(clippy::cast_precision_loss)]
-pub fn format_bytes_mb(bytes: u64) -> String {
+pub fn format_bytes_mb(bytes: u64) -> Option<String> {
     if bytes == 0 {
-        return String::new();
+        return None;
     }
     let mb = bytes as f64 / (1024.0 * 1024.0);
-    format!("{mb:.1} MB")
+    Some(format!("{mb:.1} MB"))
 }
 
 async fn read_bounded_response(resp: Response, max_bytes: usize) -> Result<Vec<u8>> {
@@ -236,20 +212,29 @@ async fn read_bounded_response(resp: Response, max_bytes: usize) -> Result<Vec<u
 }
 
 fn sanitize_release_notes(raw: Option<String>) -> String {
-    raw.unwrap_or_default()
-        .replace("\r\n", "\n")
-        .trim()
-        .to_string()
+    let Some(s) = raw else {
+        return String::new();
+    };
+    if s.contains('\r') {
+        s.replace("\r\n", "\n").trim().to_string()
+    } else {
+        s.trim().to_string()
+    }
 }
 
-/// Extracts the language-specific section when a release body contains `## Deutsch` / `## English`
-/// headings; otherwise falls back to returning the full release notes unchanged.
-pub fn localized_release_notes(notes: &str, lang: Language) -> String {
+/// Extracts the language-specific section when a release body contains both `## Deutsch` and
+/// `## English` headings; otherwise borrows the trimmed notes directly with zero allocation.
+pub fn localized_release_notes(notes: &str, lang: Language) -> Cow<'_, str> {
+    let trimmed_all = notes.trim();
+    if !trimmed_all.contains('#') {
+        return Cow::Borrowed(trimmed_all);
+    }
+
     let mut en_lines: Vec<&str> = Vec::new();
     let mut de_lines: Vec<&str> = Vec::new();
     let mut active: Option<Language> = None;
 
-    for line in notes.lines() {
+    for line in trimmed_all.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('#') {
             let heading = trimmed.trim_start_matches('#').trim().to_ascii_lowercase();
@@ -280,10 +265,10 @@ pub fn localized_release_notes(notes: &str, lang: Language) -> String {
             Language::De => de_lines,
             Language::En => en_lines,
         };
-        return chosen.join("\n").trim().to_string();
+        return Cow::Owned(chosen.join("\n").trim().to_string());
     }
 
-    notes.trim().to_string()
+    Cow::Borrowed(trimmed_all)
 }
 
 /// Extracts a concise single-line preview from release notes for the compact update pill.
@@ -300,28 +285,22 @@ pub fn release_notes_preview(notes: &str, lang: Language) -> Option<String> {
             if fallback_heading.is_none() {
                 let heading = strip_inline_markdown(trimmed.trim_start_matches('#').trim());
                 if !heading.is_empty() {
-                    fallback_heading = Some(heading);
+                    fallback_heading = Some(heading.into_owned());
                 }
             }
             continue;
         }
         let cleaned = strip_inline_markdown(trimmed.trim_start_matches(['-', '*', '•']).trim());
         if !cleaned.is_empty() {
-            return Some(cleaned);
+            return Some(cleaned.into_owned());
         }
     }
     fallback_heading
 }
 
-fn format_release_date(raw: Option<&str>) -> String {
-    raw.and_then(|s| s.get(..10))
-        .filter(|d| d.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
-        .map_or_else(String::new, str::to_string)
-}
-
 /// Formats a stored ISO date (`YYYY-MM-DD`) for display according to the active app language:
-/// German uses `DD.MM.YYYY`, English keeps `YYYY-MM-DD`.
-pub fn format_display_date(iso_date: &str, lang: Language) -> String {
+/// German uses `DD.MM.YYYY`, English borrows `YYYY-MM-DD` with zero allocation.
+pub fn format_display_date(iso_date: &str, lang: Language) -> Cow<'_, str> {
     if lang == Language::De {
         let bytes = iso_date.as_bytes();
         if bytes.len() == 10
@@ -332,78 +311,21 @@ pub fn format_display_date(iso_date: &str, lang: Language) -> String {
                 .enumerate()
                 .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
         {
-            return format!(
+            return Cow::Owned(format!(
                 "{}.{}.{}",
                 &iso_date[8..10],
                 &iso_date[5..7],
                 &iso_date[0..4]
-            );
+            ));
         }
     }
-    iso_date.to_string()
+    Cow::Borrowed(iso_date)
 }
 
-pub fn patchnotes_file() -> PathBuf {
-    app_data_dir().join("patchnotes.json")
-}
-
-/// Built-in fallback entry for the currently installed build when running offline before the first sync.
-pub fn builtin_current_patchnote() -> CachedReleaseNote {
-    CachedReleaseNote {
-        tag_name: format!("v{CURRENT_VERSION}"),
-        name: format!("Val's YouTube Downloader v{CURRENT_VERSION}"),
-        published_at: String::new(),
-        body: concat!(
-            "## Deutsch\n",
-            "- Eingebauter Silent-Auto-Updater mit GitHub-Release-Prüfung, SHA-256-Verifizierung und automatischem Neustart\n",
-            "- Update-Benachrichtigung am unteren Fensterrand sowie eigener Update-Tab mit gespeicherten Patchnotes in den Optionen\n",
-            "- Versions-Pill in der Titlebar und nahtloser Übergang in den Header\n\n",
-            "## English\n",
-            "- Built-in silent auto-updater with GitHub Releases check, SHA-256 verification, and automatic restart\n",
-            "- Bottom-edge update notification pill and dedicated Update tab with saved patch notes in Options\n",
-            "- Version pill in the titlebar and seamless borderless transition into the header"
-        )
-        .to_string(),
-    }
-}
-
-/// Loads cached release patch notes from `%APPDATA%\ValsYoutubeDownloader\patchnotes.json`
-/// with a strict file-size cap. Falls back to the built-in entry if no valid cache exists yet.
-pub fn load_cached_patchnotes() -> Vec<CachedReleaseNote> {
-    let file = patchnotes_file();
-    if fs::metadata(&file).is_ok_and(|m| m.len() <= MAX_RELEASE_JSON_BYTES as u64)
-        && let Ok(raw) = fs::read_to_string(&file)
-        && let Ok(mut parsed) = serde_json::from_str::<Vec<CachedReleaseNote>>(&raw)
-        && !parsed.is_empty()
-    {
-        parsed.truncate(MAX_CACHED_RELEASES);
-        return parsed;
-    }
-    vec![builtin_current_patchnote()]
-}
-
-/// Atomically persists cached release patch notes to `%APPDATA%\ValsYoutubeDownloader\patchnotes.json`.
-pub fn save_cached_patchnotes(notes: &[CachedReleaseNote]) -> std::io::Result<()> {
-    let dir = app_data_dir();
-    fs::create_dir_all(&dir)?;
-    let file = patchnotes_file();
-    let tmp = dir.join("patchnotes.json.tmp");
-    let capped = &notes[..notes.len().min(MAX_CACHED_RELEASES)];
-    let json = serde_json::to_string_pretty(capped)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    fs::write(&tmp, &json)?;
-    if fs::rename(&tmp, &file).is_err() {
-        fs::write(&file, &json)?;
-        let _ = fs::remove_file(&tmp);
-    }
-    Ok(())
-}
-
-/// Fetches recent stable GitHub Releases in a single API call, returning both the highest
-/// newer installable update (if any) and the persistent patch notes history.
-pub async fn check_for_update_and_patchnotes(client: &Client) -> Result<UpdateCheckOutcome> {
+/// Checks GitHub Releases for a newer stable release than [`CURRENT_VERSION`].
+pub async fn check_for_update(client: &Client) -> Result<Option<UpdateReleaseInfo>> {
     let resp = client
-        .get(GITHUB_RELEASES_LIST_URL)
+        .get(GITHUB_LATEST_RELEASE_URL)
         .header("User-Agent", UPDATE_USER_AGENT)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
@@ -420,49 +342,10 @@ pub async fn check_for_update_and_patchnotes(client: &Client) -> Result<UpdateCh
     }
 
     let bytes = read_bounded_response(resp, MAX_RELEASE_JSON_BYTES).await?;
-    let releases: Vec<GitHubRelease> =
-        serde_json::from_slice(&bytes).context("Invalid GitHub releases payload")?;
+    let release: GitHubRelease =
+        serde_json::from_slice(&bytes).context("Invalid GitHub release payload")?;
 
-    Ok(evaluate_releases(releases, CURRENT_VERSION))
-}
-
-fn evaluate_releases(releases: Vec<GitHubRelease>, current_version: &str) -> UpdateCheckOutcome {
-    let latest_update = releases
-        .iter()
-        .filter_map(|r| select_update_from_release(r, current_version))
-        .max_by_key(|info| parse_semver(&info.version));
-
-    let patchnotes = extract_cached_patchnotes(releases);
-    UpdateCheckOutcome {
-        latest_update,
-        patchnotes,
-    }
-}
-
-fn extract_cached_patchnotes(releases: Vec<GitHubRelease>) -> Vec<CachedReleaseNote> {
-    releases
-        .into_iter()
-        .filter(|r| !r.draft && !r.prerelease)
-        .filter_map(|r| {
-            let body = sanitize_release_notes(r.body);
-            if body.is_empty() && parse_semver(&r.tag_name).is_none() {
-                return None;
-            }
-            let title = r
-                .name
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map_or_else(|| r.tag_name.clone(), str::to_string);
-            Some(CachedReleaseNote {
-                tag_name: r.tag_name,
-                name: title,
-                published_at: format_release_date(r.published_at.as_deref()),
-                body,
-            })
-        })
-        .take(MAX_CACHED_RELEASES)
-        .collect()
+    Ok(select_update_from_release(&release, CURRENT_VERSION))
 }
 
 fn select_update_from_release(
@@ -472,8 +355,9 @@ fn select_update_from_release(
     if release.draft || release.prerelease {
         return None;
     }
+    let current = parse_semver(current_version)?;
     let parsed = parse_semver(&release.tag_name)?;
-    if !is_newer_version(current_version, &release.tag_name) {
+    if parsed <= current {
         return None;
     }
 
@@ -500,7 +384,9 @@ fn select_update_from_release(
     if !is_trusted_github_download_url(&installer.browser_download_url) {
         return None;
     }
-    if installer.size > MAX_INSTALLER_BYTES {
+    if installer.size > MAX_INSTALLER_BYTES
+        || (installer.size > 0 && installer.size < MIN_INSTALLER_BYTES)
+    {
         return None;
     }
 
@@ -676,6 +562,15 @@ pub async fn download_and_verify_installer(
 /// in `/VERYSILENT` mode with `/LaunchApp=1` so no wizard or progress window is shown and
 /// the updated app automatically restarts upon completion.
 pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
+    if !installer_path.is_file()
+        || !installer_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(has_exe_extension)
+    {
+        return Err(anyhow!("Invalid installer executable path"));
+    }
+
     #[cfg(target_os = "windows")]
     {
         use std::ffi::OsStr;
@@ -732,7 +627,11 @@ pub fn cleanup_stale_update_dirs() {
         let Some(name_str) = name.to_str() else {
             continue;
         };
-        if name_str.starts_with(TEMP_DIR_PREFIX) && entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+        if name_str.starts_with(TEMP_DIR_PREFIX)
+            && entry
+                .file_type()
+                .is_ok_and(|ft| !ft.is_symlink() && ft.is_dir())
+        {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -954,12 +853,11 @@ mod tests {
         assert_eq!(parse_semver("release"), None);
         assert_eq!(parse_semver("v1.2.3.4"), None);
 
-        assert!(is_newer_version("1.0.5", "v1.0.6"));
-        assert!(is_newer_version("1.0.5", "v1.1.0"));
-        assert!(is_newer_version("1.9.9", "v2.0.0"));
-        assert!(!is_newer_version("1.0.5", "v1.0.5"));
-        assert!(!is_newer_version("1.2.0", "v1.1.9"));
-        assert!(!is_newer_version("1.0.5", "release"));
+        assert!(parse_semver("v1.0.6") > parse_semver("1.0.5"));
+        assert!(parse_semver("v1.1.0") > parse_semver("1.0.5"));
+        assert!(parse_semver("v2.0.0") > parse_semver("1.9.9"));
+        assert_eq!(parse_semver("v1.0.5"), parse_semver("1.0.5"));
+        assert!(parse_semver("v1.1.9") < parse_semver("1.2.0"));
     }
 
     #[test]
@@ -976,7 +874,7 @@ mod tests {
         assert!(!is_trusted_github_download_url(
             "https://evil.example.com/VYTD_1.0.6_x64.exe"
         ));
-        assert!(is_trusted_github_api_url(GITHUB_RELEASES_LIST_URL));
+        assert!(is_trusted_github_api_url(GITHUB_LATEST_RELEASE_URL));
         assert!(!is_trusted_github_api_url(
             "https://evil.example.com/latest"
         ));
@@ -1036,8 +934,6 @@ mod tests {
 
         let rel = GitHubRelease {
             tag_name: "v1.1.0".to_string(),
-            name: Some("Val's YouTube Downloader v1.1.0".to_string()),
-            published_at: Some("2027-01-01T12:00:00Z".to_string()),
             body: Some("## What's New\r\n- **Silent** `Auto-Update`\r\n- Performance boost".to_string()),
             draft: false,
             prerelease: false,
@@ -1105,54 +1001,37 @@ mod tests {
     }
 
     #[test]
-    fn extracts_and_filters_cached_patchnotes_from_releases() {
-        let releases = vec![
-            GitHubRelease {
-                tag_name: "v1.0.6".to_string(),
-                name: Some("Val's YouTube Downloader v1.0.6".to_string()),
-                published_at: Some("2027-01-01T00:40:53Z".to_string()),
-                body: Some("## Deutsch\n- Neu\n\n## English\n- New".to_string()),
-                draft: false,
-                prerelease: false,
-                assets: vec![],
-            },
-            GitHubRelease {
-                tag_name: "v1.0.7-beta".to_string(),
-                name: Some("Beta".to_string()),
-                published_at: Some("2027-01-02T00:00:00Z".to_string()),
-                body: Some("Prerelease".to_string()),
-                draft: false,
-                prerelease: true,
-                assets: vec![],
-            },
-            GitHubRelease {
-                tag_name: "release".to_string(),
-                name: Some("Legacy".to_string()),
-                published_at: Some("2026-12-30T20:34:24Z".to_string()),
-                body: None,
-                draft: false,
-                prerelease: false,
-                assets: vec![],
-            },
-        ];
-        let outcome = evaluate_releases(releases, "1.0.5");
-        assert_eq!(outcome.patchnotes.len(), 1);
-        assert_eq!(outcome.patchnotes[0].tag_name, "v1.0.6");
-        assert_eq!(outcome.patchnotes[0].published_at, "2027-01-01");
-        assert!(outcome.latest_update.is_none());
-    }
-
-    #[test]
     fn formats_release_dates_for_de_and_en() {
         assert_eq!(
             format_display_date("2026-12-31", Language::De),
             "31.12.2026"
         );
-        assert_eq!(
-            format_display_date("2026-12-31", Language::En),
-            "2026-12-31"
-        );
-        assert_eq!(format_display_date("invalid", Language::De), "invalid");
-        assert_eq!(format_display_date("", Language::De), "");
+        let en = format_display_date("2026-12-31", Language::En);
+        assert!(matches!(en, Cow::Borrowed("2026-12-31")));
+        assert!(matches!(
+            format_display_date("invalid", Language::De),
+            Cow::Borrowed("invalid")
+        ));
+        assert!(matches!(
+            format_display_date("", Language::De),
+            Cow::Borrowed("")
+        ));
+    }
+
+    #[test]
+    fn borrows_zero_copy_for_plain_notes_and_validates_installer_launch_path() {
+        let plain = "- Fast English-only release notes";
+        assert!(matches!(
+            localized_release_notes(plain, Language::De),
+            Cow::Borrowed("- Fast English-only release notes")
+        ));
+        assert!(matches!(
+            strip_inline_markdown("Plain line without formatting"),
+            Cow::Borrowed("Plain line without formatting")
+        ));
+        assert_eq!(format_bytes_mb(0), None);
+        assert_eq!(format_bytes_mb(1024 * 1024 * 5), Some("5.0 MB".to_string()));
+        assert!(launch_silent_installer(Path::new("nonexistent_installer.exe")).is_err());
+        assert!(launch_silent_installer(Path::new("Cargo.toml")).is_err());
     }
 }

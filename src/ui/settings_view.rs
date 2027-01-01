@@ -5,19 +5,17 @@ use gpui::{
     div, img, point, prelude::*, px, rgb, rgba, svg,
 };
 
-use crate::app_updater::{
-    CURRENT_VERSION, CachedReleaseNote, format_bytes_mb, format_display_date,
-    localized_release_notes, parse_semver,
-};
+use crate::app_updater::{CURRENT_VERSION, format_bytes_mb, format_display_date, parse_semver};
 use crate::assets::about_icon_image;
 use crate::i18n::{
-    tr, tr_app_update_available, tr_app_update_up_to_date, tr_update_error, tr_update_finished,
+    PatchNoteEntry, patchnotes, t, tr_app_update_available, tr_app_update_up_to_date,
+    tr_update_error, tr_update_finished,
 };
 use crate::platform::open_url;
 use crate::settings::{AppSettings, AudioFormat, Language, ThemeMode};
 use crate::theme::Theme;
 use crate::ui::app_view::ValsDownloaderApp;
-use crate::ui::update_view::{AppUpdateCheckState, AppUpdateState, render_markdown_note_line};
+use crate::ui::update_view::{AppUpdateCheckState, AppUpdateState};
 use crate::updater::{YtdlpStatus, YtdlpUpdateState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +53,8 @@ impl SettingsDraft {
     }
 }
 
+/// Renders the full-bleed inline Options view inside the lower window area
+/// (segmented top tabs + scrollable tab content + pinned Cancel/Save footer).
 pub fn render_settings_view(
     draft: &SettingsDraft,
     ytdlp_status: &YtdlpStatus,
@@ -63,6 +63,7 @@ pub fn render_settings_view(
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
     let lang = draft.settings.language;
+    let strings = t(lang);
     let active_tab = draft.active_tab;
 
     let accent_cyan = theme.accent_cyan;
@@ -108,7 +109,7 @@ pub fn render_settings_view(
                         .gap(px(4.0))
                         .child(render_top_tab(
                             "tab-general",
-                            tr("tab_general", lang),
+                            strings.tab_general,
                             active_tab == SettingsTab::General,
                             theme,
                             cx.listener(|this, _, _, cx| {
@@ -117,7 +118,7 @@ pub fn render_settings_view(
                         ))
                         .child(render_top_tab(
                             "tab-themes",
-                            tr("tab_themes", lang),
+                            strings.tab_themes,
                             active_tab == SettingsTab::Themes,
                             theme,
                             cx.listener(|this, _, _, cx| {
@@ -126,7 +127,7 @@ pub fn render_settings_view(
                         ))
                         .child(render_top_tab(
                             "tab-ytdlp",
-                            tr("tab_ytdlp", lang),
+                            strings.tab_ytdlp,
                             active_tab == SettingsTab::Ytdlp,
                             theme,
                             cx.listener(|this, _, _, cx| {
@@ -135,7 +136,7 @@ pub fn render_settings_view(
                         ))
                         .child(render_top_tab(
                             "tab-update",
-                            tr("tab_update", lang),
+                            strings.tab_update,
                             active_tab == SettingsTab::Update,
                             theme,
                             cx.listener(|this, _, _, cx| {
@@ -144,7 +145,7 @@ pub fn render_settings_view(
                         ))
                         .child(render_top_tab(
                             "tab-about",
-                            tr("tab_about", lang),
+                            strings.tab_about,
                             active_tab == SettingsTab::About,
                             theme,
                             cx.listener(|this, _, _, cx| {
@@ -206,7 +207,7 @@ pub fn render_settings_view(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.close_settings_view(cx);
                         }))
-                        .child(tr("cancel_btn", lang)),
+                        .child(strings.common_cancel),
                 )
                 .child(
                     div()
@@ -226,7 +227,7 @@ pub fn render_settings_view(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.save_settings_draft(cx);
                         }))
-                        .child(tr("save_btn", lang)),
+                        .child(strings.common_save),
                 ),
         )
 }
@@ -274,14 +275,16 @@ fn render_top_tab(
     el.child(label)
 }
 
-fn render_field_label(text: &str, theme: &Theme) -> impl IntoElement {
+fn render_field_label(text: &'static str, theme: &Theme) -> impl IntoElement {
     div()
         .text_size(px(12.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
-        .child(text.trim_end_matches(':').to_string())
+        .child(text.trim_end_matches(':'))
 }
 
+/// Renders a styled dropdown button whose option menu floats in a deferred, window-clamped
+/// anchored portal so it is never clipped by the scrollable tab container.
 #[allow(clippy::too_many_arguments)]
 fn render_dropdown<T: Copy + PartialEq + 'static>(
     id: &'static str,
@@ -492,7 +495,7 @@ fn render_themes_tab(
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
     let s = &draft.settings;
-    let lang = s.language;
+    let strings = t(s.language);
 
     div()
         .w_full()
@@ -506,12 +509,12 @@ fn render_themes_tab(
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(render_field_label(tr("theme_lbl", lang), theme))
+                .child(render_field_label(strings.themes_lbl, theme))
                 .child(
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.text_dim)
-                        .child(tr("themes_desc", lang)),
+                        .child(strings.themes_desc),
                 ),
         )
         .child(
@@ -522,7 +525,7 @@ fn render_themes_tab(
                 .child(render_theme_card(
                     "theme-card-light",
                     ThemeMode::Light,
-                    tr("theme_light_card", lang),
+                    strings.theme_light_card,
                     rgb(0xf4f6f9),
                     rgb(0xcbd5e1),
                     s.theme == ThemeMode::Light,
@@ -532,7 +535,7 @@ fn render_themes_tab(
                 .child(render_theme_card(
                     "theme-card-dark",
                     ThemeMode::Dark,
-                    tr("theme_dark_card", lang),
+                    strings.theme_dark_card,
                     rgb(0x161618),
                     rgb(0x52525b),
                     s.theme == ThemeMode::Dark,
@@ -542,7 +545,7 @@ fn render_themes_tab(
                 .child(render_theme_card(
                     "theme-card-darkblue",
                     ThemeMode::DarkBlue,
-                    tr("theme_dark_blue_card", lang),
+                    strings.theme_indigo_card,
                     rgb(0x0b1120),
                     rgb(0x00f2fe),
                     s.theme == ThemeMode::DarkBlue,
@@ -571,11 +574,14 @@ fn render_general_tab(
             ("128kbps", Cow::Borrowed("Normal (~128 kbps)")),
             (
                 "192kbps",
-                Cow::Owned(format!("{} (~192 kbps)", tr("high", lang))),
+                Cow::Owned(format!("{} (~192 kbps)", t(lang).settings_quality_high)),
             ),
             (
                 "320kbps",
-                Cow::Owned(format!("{} (~320 kbps)", tr("very_high", lang))),
+                Cow::Owned(format!(
+                    "{} (~320 kbps)",
+                    t(lang).settings_quality_very_high
+                )),
             ),
         ],
         AudioFormat::Mp4 => vec![
@@ -605,9 +611,18 @@ fn render_general_tab(
     ];
 
     let concurrent_options: [(usize, Cow<'static, str>); 3] = [
-        (1usize, Cow::Owned(format!("1 ({})", tr("safe", lang)))),
-        (2usize, Cow::Owned(format!("2 ({})", tr("safe", lang)))),
-        (3usize, Cow::Owned(format!("3 ({})", tr("stable", lang)))),
+        (
+            1usize,
+            Cow::Owned(format!("1 ({})", t(lang).settings_concurrent_safe)),
+        ),
+        (
+            2usize,
+            Cow::Owned(format!("2 ({})", t(lang).settings_concurrent_safe)),
+        ),
+        (
+            3usize,
+            Cow::Owned(format!("3 ({})", t(lang).settings_concurrent_stable)),
+        ),
     ];
 
     let accent_cyan = theme.accent_cyan;
@@ -615,7 +630,7 @@ fn render_general_tab(
     let btn_secondary_bg = theme.btn_secondary_gradient();
     let btn_secondary_hover_bg = theme.btn_secondary_hover_gradient();
     let btn_secondary_border = theme.btn_secondary_border();
-    let cover_text = tr("embed_cover_lbl", lang).trim_end_matches(':');
+    let cover_text = t(lang).settings_embed_cover_lbl.trim_end_matches(':');
 
     // Centered 620px column fits identically at min (750px) and larger window widths
     let full_dd_width = px(620.0);
@@ -635,7 +650,7 @@ fn render_general_tab(
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(tr("lang_lbl", lang), theme))
+                .child(render_field_label(t(lang).settings_lang_lbl, theme))
                 .child(render_dropdown(
                     "language",
                     OpenDropdown::Language,
@@ -654,7 +669,7 @@ fn render_general_tab(
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(tr("save_lbl", lang), theme))
+                .child(render_field_label(t(lang).settings_save_lbl, theme))
                 .child(
                     div()
                         .flex()
@@ -696,7 +711,7 @@ fn render_general_tab(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pick_download_directory(cx);
                                 }))
-                                .child(tr("browse", lang)),
+                                .child(t(lang).common_browse),
                         ),
                 ),
         )
@@ -706,7 +721,7 @@ fn render_general_tab(
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(tr("format_lbl", lang), theme))
+                .child(render_field_label(t(lang).settings_format_lbl, theme))
                 .child(
                     div()
                         .flex()
@@ -741,7 +756,7 @@ fn render_general_tab(
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(tr("concurrent_lbl", lang), theme))
+                .child(render_field_label(t(lang).settings_concurrent_lbl, theme))
                 .child(render_dropdown(
                     "concurrent",
                     OpenDropdown::Concurrent,
@@ -818,12 +833,12 @@ fn render_ytdlp_tab(
 
     let ytdlp_msg = match ytdlp_status.state {
         YtdlpUpdateState::Idle => String::new(),
-        YtdlpUpdateState::Checking => tr("update_checking", lang).to_string(),
-        YtdlpUpdateState::UpToDate => tr("update_up_to_date", lang).to_string(),
+        YtdlpUpdateState::Checking => t(lang).ytdlp_checking.to_string(),
+        YtdlpUpdateState::UpToDate => t(lang).ytdlp_up_to_date.to_string(),
         YtdlpUpdateState::UpdateAvailable => {
-            format!("{} v{}", tr("update_available", lang), ytdlp_status.version)
+            format!("{} v{}", t(lang).ytdlp_available, ytdlp_status.version)
         }
-        YtdlpUpdateState::Updating => tr("update_updating", lang).to_string(),
+        YtdlpUpdateState::Updating => t(lang).ytdlp_updating.to_string(),
         YtdlpUpdateState::Finished => tr_update_finished(lang, &ytdlp_status.version),
         YtdlpUpdateState::Error => tr_update_error(lang, &ytdlp_status.error),
     };
@@ -885,7 +900,7 @@ fn render_ytdlp_tab(
                                         .text_size(px(15.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(text_main)
-                                        .child(tr("update_ytdlp_title", lang)),
+                                        .child(t(lang).ytdlp_title),
                                 ),
                         )
                         .child(
@@ -899,14 +914,17 @@ fn render_ytdlp_tab(
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(accent_cyan)
-                                .child(format!("{} {version_display}", tr("installed_lbl", lang))),
+                                .child(format!(
+                                    "{} {version_display}",
+                                    t(lang).common_installed_lbl
+                                )),
                         ),
                 )
                 .child(
                     div()
                         .text_size(px(12.8))
                         .text_color(text_muted)
-                        .child(tr("ytdlp_desc", lang)),
+                        .child(t(lang).ytdlp_desc),
                 )
                 .child(div().w_full().h(px(1.0)).bg(border_glass))
                 .child(
@@ -938,7 +956,7 @@ fn render_ytdlp_tab(
                                             this.check_ytdlp_update(cx);
                                         }))
                                 })
-                                .child(tr("check_btn", lang)),
+                                .child(t(lang).common_check),
                         )
                         .child(
                             // Distinct emerald-green primary Update button
@@ -964,7 +982,7 @@ fn render_ytdlp_tab(
                                             this.run_ytdlp_update(cx);
                                         }))
                                 })
-                                .child(tr("update_btn", lang)),
+                                .child(t(lang).common_update),
                         ),
                 )
                 .when(!ytdlp_msg.is_empty(), |d| {
@@ -1008,30 +1026,29 @@ fn app_update_status_banner(
     }
     if app_update.downloading {
         return Some((
-            tr("app_update_downloading_long", lang).to_string(),
+            t(lang).updater_downloading_long.to_string(),
             theme.accent_cyan,
         ));
     }
     match &app_update.check_state {
-        AppUpdateCheckState::Checking => Some((
-            tr("app_update_checking", lang).to_string(),
-            theme.accent_cyan,
-        )),
+        AppUpdateCheckState::Checking => {
+            Some((t(lang).updater_checking.to_string(), theme.accent_cyan))
+        }
         AppUpdateCheckState::UpToDate => Some((
             tr_app_update_up_to_date(lang, CURRENT_VERSION),
             theme.status_done,
         )),
         AppUpdateCheckState::Idle | AppUpdateCheckState::UpdateAvailable => {
             app_update.release.as_ref().map(|rel| {
-                let size_lbl = format_bytes_mb(rel.installer_size);
-                let msg = if size_lbl.is_empty() {
-                    tr_app_update_available(lang, &rel.version)
-                } else {
-                    format!(
-                        "{} • {size_lbl}",
-                        tr_app_update_available(lang, &rel.version)
-                    )
-                };
+                let msg = format_bytes_mb(rel.installer_size).map_or_else(
+                    || tr_app_update_available(lang, &rel.version),
+                    |size_lbl| {
+                        format!(
+                            "{} • {size_lbl}",
+                            tr_app_update_available(lang, &rel.version)
+                        )
+                    },
+                );
                 (msg, theme.accent_cyan)
             })
         }
@@ -1103,7 +1120,7 @@ fn render_app_update_tab(
                                         .text_size(px(15.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(text_main)
-                                        .child(tr("app_update_tab_title", lang)),
+                                        .child(t(lang).updater_tab_title),
                                 ),
                         )
                         .child(
@@ -1117,14 +1134,17 @@ fn render_app_update_tab(
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(accent_cyan)
-                                .child(format!("{} v{CURRENT_VERSION}", tr("installed_lbl", lang))),
+                                .child(format!(
+                                    "{} v{CURRENT_VERSION}",
+                                    t(lang).common_installed_lbl
+                                )),
                         ),
                 )
                 .child(
                     div()
                         .text_size(px(12.6))
                         .text_color(text_muted)
-                        .child(tr("app_update_tab_desc", lang)),
+                        .child(t(lang).updater_tab_desc),
                 )
                 .child(div().w_full().h(px(1.0)).bg(border_glass))
                 .child(
@@ -1155,7 +1175,7 @@ fn render_app_update_tab(
                                             this.check_app_update_manual(cx);
                                         }))
                                 })
-                                .child(tr("app_update_check_btn", lang)),
+                                .child(t(lang).updater_check_btn),
                         )
                         .when(app_update.release.is_some(), |row| {
                             row.child(
@@ -1191,9 +1211,9 @@ fn render_app_update_tab(
                                             .text_color(status_done),
                                     )
                                     .child(if app_update.downloading {
-                                        tr("app_update_installing_btn", lang)
+                                        t(lang).updater_installing_btn
                                     } else {
-                                        tr("app_update_install_btn", lang)
+                                        t(lang).updater_install_btn
                                     }),
                             )
                         }),
@@ -1215,20 +1235,16 @@ fn render_app_update_tab(
                     )
                 }),
         )
-        // Card 2: Saved Patchnotes History
+        // Card 2: Localized Patchnotes History (up to 5 entries compiled from locales/*.json)
         .child(
             div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(render_field_label(
-                    tr("app_update_patchnotes_title", lang),
-                    theme,
-                ))
+                .child(render_field_label(t(lang).updater_patchnotes_title, theme))
                 .children(
-                    app_update
-                        .patchnotes
+                    patchnotes(lang)
                         .iter()
                         .map(|entry| render_patchnote_card(entry, current_semver, lang, theme)),
                 ),
@@ -1236,11 +1252,12 @@ fn render_app_update_tab(
 }
 
 fn render_patchnote_card(
-    entry: &CachedReleaseNote,
+    entry: &PatchNoteEntry,
     current_semver: Option<(u64, u64, u64)>,
     lang: Language,
     theme: &Theme,
 ) -> impl IntoElement {
+    let strings = t(lang);
     let accent_cyan = theme.accent_cyan;
     let status_done = theme.status_done;
     let border_glass = theme.border_glass;
@@ -1248,15 +1265,16 @@ fn render_patchnote_card(
     let text_muted = theme.text_muted;
     let text_dim = theme.text_dim;
 
-    let entry_semver = parse_semver(&entry.tag_name);
+    let entry_semver = parse_semver(entry.tag);
     let is_current = current_semver.is_some() && entry_semver == current_semver;
-    let is_newer = matches!((current_semver, entry_semver), (Some(cur), Some(cand)) if cand > cur);
-    let localized = localized_release_notes(&entry.body, lang);
-    let lines: Vec<&str> = localized
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
+    let display_date: Option<SharedString> = if entry.date.is_empty() {
+        None
+    } else {
+        Some(match format_display_date(entry.date, lang) {
+            Cow::Borrowed(s) => SharedString::new_static(s),
+            Cow::Owned(s) => SharedString::from(s),
+        })
+    };
 
     div()
         .w_full()
@@ -1264,11 +1282,7 @@ fn render_patchnote_card(
         .rounded(px(10.0))
         .bg(theme.bg_input)
         .border_1()
-        .border_color(if is_newer {
-            accent_cyan.opacity(0.45)
-        } else {
-            border_glass
-        })
+        .border_color(border_glass)
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -1298,7 +1312,7 @@ fn render_patchnote_card(
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(accent_cyan)
-                                .child(entry.tag_name.clone()),
+                                .child(entry.tag),
                         )
                         .when(is_current, |row| {
                             row.child(
@@ -1313,23 +1327,7 @@ fn render_patchnote_card(
                                     .text_size(px(10.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(status_done)
-                                    .child(tr("app_update_badge_current", lang)),
-                            )
-                        })
-                        .when(is_newer, |row| {
-                            row.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(7.0))
-                                    .py(px(2.0))
-                                    .rounded(px(999.0))
-                                    .bg(accent_cyan.opacity(0.18))
-                                    .border_1()
-                                    .border_color(accent_cyan.opacity(0.55))
-                                    .text_size(px(10.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(accent_cyan)
-                                    .child(tr("app_update_badge_new", lang)),
+                                    .child(strings.updater_badge_current),
                             )
                         })
                         .child(
@@ -1338,39 +1336,59 @@ fn render_patchnote_card(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_main)
                                 .truncate()
-                                .child(entry.name.clone()),
+                                .child(entry.name),
                         ),
                 )
-                .when(!entry.published_at.is_empty(), |row| {
+                .when_some(display_date, |row, date_str| {
                     row.child(
                         div()
                             .flex_shrink_0()
                             .text_size(px(11.0))
                             .text_color(text_dim)
-                            .child(format_display_date(&entry.published_at, lang)),
+                            .child(date_str),
                     )
                 }),
         )
-        // Release Patchnotes Lines
-        .child(if lines.is_empty() {
+        // Release Patchnotes Items
+        .child(if entry.items.is_empty() {
             div()
                 .text_size(px(12.0))
                 .text_color(text_muted)
-                .child(tr("app_update_no_notes", lang))
+                .child(strings.updater_no_notes)
                 .into_any_element()
         } else {
             div()
                 .flex()
                 .flex_col()
                 .gap(px(4.5))
-                .children(lines.into_iter().map(|line| {
-                    render_markdown_note_line(line, accent_cyan, text_main, text_muted)
+                .children(entry.items.iter().map(|item| {
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .mt(px(6.0))
+                                .size(px(4.5))
+                                .flex_shrink_0()
+                                .rounded(px(999.0))
+                                .bg(accent_cyan),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.0))
+                                .text_color(text_muted)
+                                .child(*item),
+                        )
                 }))
                 .into_any_element()
         })
 }
 
 fn render_about_tab(lang: Language, theme: &Theme) -> impl IntoElement {
+    let strings = t(lang);
     let accent_cyan = theme.accent_cyan;
     let btn_primary_bg = theme.btn_primary_gradient();
     let btn_primary_hover_bg = theme.btn_primary_hover_gradient();
@@ -1403,13 +1421,13 @@ fn render_about_tab(lang: Language, theme: &Theme) -> impl IntoElement {
                 .text_size(px(20.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme.text_main)
-                .child("Val's YouTube Downloader"),
+                .child(strings.app_title),
         )
         .child(
             div()
                 .text_size(px(13.0))
                 .text_color(theme.text_muted)
-                .child(tr("about_build_by", lang)),
+                .child(strings.about_build_by),
         )
         .child(
             div()
@@ -1436,6 +1454,6 @@ fn render_about_tab(lang: Language, theme: &Theme) -> impl IntoElement {
                 .on_click(|_, _, _| {
                     open_url("https://ko-fi.com/valnahrok");
                 })
-                .child(tr("about_support_btn", lang)),
+                .child(strings.about_support_btn),
         )
 }

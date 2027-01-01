@@ -3,6 +3,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Default and minimum window dimensions shared between settings persistence and window creation.
+pub const DEFAULT_WINDOW_WIDTH: f32 = 800.0;
+pub const DEFAULT_WINDOW_HEIGHT: f32 = 560.0;
+pub const MIN_WINDOW_WIDTH: f32 = 750.0;
+pub const MIN_WINDOW_HEIGHT: f32 = 520.0;
+
+/// Valid persisted window dimension bounds to protect against corrupt or off-screen configs.
+const MIN_PERSISTED_SIZE: f32 = 300.0;
+const MAX_PERSISTED_SIZE: f32 = 10_000.0;
+const MAX_PERSISTED_COORD: f32 = 10_000.0;
+
 pub fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -138,8 +149,8 @@ impl Default for AppSettings {
             theme: ThemeMode::DarkBlue,
             max_concurrent_downloads: 2,
             embed_cover: true,
-            window_width: Some(800.0),
-            window_height: Some(560.0),
+            window_width: Some(DEFAULT_WINDOW_WIDTH),
+            window_height: Some(DEFAULT_WINDOW_HEIGHT),
             window_x: None,
             window_y: None,
             last_ytdlp_check: None,
@@ -187,39 +198,18 @@ pub fn settings_file() -> PathBuf {
     app_data_dir().join("settings.json")
 }
 
+/// Load persisted settings from disk, migrating legacy Windows configs on first run and
+/// sanitizing any out-of-range or invalid fields.
 pub fn load_settings() -> AppSettings {
     let dir = app_data_dir();
     let _ = fs::create_dir_all(&dir);
     let file = settings_file();
 
-    // Backward-compatibility migration from previous app data locations on Windows
     #[cfg(target_os = "windows")]
-    if !file.exists() {
-        let mut legacy_candidates = Vec::new();
-        if let Ok(appdata) = std::env::var("APPDATA")
-            && !appdata.is_empty()
-        {
-            legacy_candidates.push(
-                Path::new(&appdata)
-                    .join("ShardRipper")
-                    .join("settings.json"),
-            );
-        }
-        if let Ok(local) = std::env::var("LOCALAPPDATA")
-            && !local.is_empty()
-        {
-            legacy_candidates.push(Path::new(&local).join("ShardRipper").join("settings.json"));
-        }
-        for legacy in legacy_candidates {
-            if legacy.exists()
-                && let Ok(raw) = fs::read_to_string(&legacy)
-                && let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw)
-            {
-                sanitize_settings(&mut parsed);
-                let _ = save_settings(&parsed);
-                return parsed;
-            }
-        }
+    if !file.exists()
+        && let Some(migrated) = migrate_legacy_settings()
+    {
+        return migrated;
     }
 
     if !file.exists() {
@@ -242,6 +232,28 @@ pub fn load_settings() -> AppSettings {
     )
 }
 
+/// One-time migration from legacy `ShardRipper` AppData locations on Windows.
+#[cfg(target_os = "windows")]
+fn migrate_legacy_settings() -> Option<AppSettings> {
+    let candidates = ["APPDATA", "LOCALAPPDATA"]
+        .into_iter()
+        .filter_map(|var| std::env::var(var).ok().filter(|v| !v.is_empty()))
+        .map(|base| Path::new(&base).join("ShardRipper").join("settings.json"));
+
+    for legacy in candidates {
+        if legacy.exists()
+            && let Ok(raw) = fs::read_to_string(&legacy)
+            && let Ok(mut parsed) = serde_json::from_str::<AppSettings>(&raw)
+        {
+            sanitize_settings(&mut parsed);
+            let _ = save_settings(&parsed);
+            return Some(parsed);
+        }
+    }
+    None
+}
+
+/// Clamp and validate user-editable settings so corrupt or hand-edited JSON cannot break startup.
 fn sanitize_settings(s: &mut AppSettings) {
     s.max_concurrent_downloads = s.max_concurrent_downloads.clamp(1, 3);
     if !s.audio_format.is_valid_bitrate(&s.bitrate) {
@@ -251,27 +263,28 @@ fn sanitize_settings(s: &mut AppSettings) {
         s.download_dir = default_download_dir().to_string_lossy().into_owned();
     }
     if let Some(w) = s.window_width
-        && !(300.0..=10000.0).contains(&w)
+        && !(MIN_PERSISTED_SIZE..=MAX_PERSISTED_SIZE).contains(&w)
     {
-        s.window_width = Some(800.0);
+        s.window_width = Some(DEFAULT_WINDOW_WIDTH);
     }
     if let Some(h) = s.window_height
-        && !(300.0..=10000.0).contains(&h)
+        && !(MIN_PERSISTED_SIZE..=MAX_PERSISTED_SIZE).contains(&h)
     {
-        s.window_height = Some(560.0);
+        s.window_height = Some(DEFAULT_WINDOW_HEIGHT);
     }
     if let Some(x) = s.window_x
-        && !(-10000.0..=10000.0).contains(&x)
+        && !(-MAX_PERSISTED_COORD..=MAX_PERSISTED_COORD).contains(&x)
     {
         s.window_x = None;
     }
     if let Some(y) = s.window_y
-        && !(-10000.0..=10000.0).contains(&y)
+        && !(-MAX_PERSISTED_COORD..=MAX_PERSISTED_COORD).contains(&y)
     {
         s.window_y = None;
     }
 }
 
+/// Atomically persist settings via a sibling `.tmp` file + rename so crashes never truncate config.
 pub fn save_settings(settings: &AppSettings) -> std::io::Result<()> {
     let dir = app_data_dir();
     fs::create_dir_all(&dir)?;

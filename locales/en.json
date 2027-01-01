@@ -1,0 +1,157 @@
+{
+  "app_title": "Val's YouTube Downloader",
+
+  "common_save": "Save",
+  "common_cancel": "Cancel",
+  "common_browse": "Browse",
+  "common_done": "✓ Done",
+  "common_error": "Error",
+  "common_check": "Check",
+  "common_update": "Update",
+  "common_later": "Later",
+  "common_installed_lbl": "Installed:",
+
+  "main_paste_btn": "Insert Link",
+  "main_paste_placeholder": "Insert Link...",
+  "main_empty_state": "Paste a YouTube link above to start downloading.",
+  "main_cancel_all": "Cancel All",
+  "main_start": "Start",
+  "main_start_all": "Start All",
+  "main_clear_list": "Clear List",
+
+  "state_fetching": "Fetching details...",
+  "state_loading_details": "Loading details...",
+  "state_queued": "Queued",
+  "state_starting_download": "Starting download...",
+  "state_converting": "Converting...",
+  "state_paused": "Paused",
+  "state_canceled": "Canceled",
+
+  "tab_general": "General",
+  "tab_themes": "Themes",
+  "tab_ytdlp": "YT-DLP",
+  "tab_update": "Update",
+  "tab_about": "About",
+
+  "settings_lang_lbl": "Language:",
+  "settings_save_lbl": "Save Location:",
+  "settings_folder_select_title": "Select Save Location",
+  "settings_format_lbl": "Format (Quality):",
+  "settings_concurrent_lbl": "Concurrent downloads:",
+  "settings_embed_cover_lbl": "Fetch & embed cover art (audio only):",
+  "settings_quality_high": "High",
+  "settings_quality_very_high": "Very High",
+  "settings_concurrent_safe": "Safe",
+  "settings_concurrent_stable": "Stable",
+
+  "themes_lbl": "Theme:",
+  "themes_desc": "Choose the app's appearance. Changes are previewed immediately.",
+  "theme_light_card": "Light",
+  "theme_dark_card": "Dark",
+  "theme_indigo_card": "Indigo",
+
+  "ytdlp_title": "yt-dlp Update",
+  "ytdlp_desc": "yt-dlp is used to fetch YouTube videos and playlists. Update the library if downloads start failing.",
+  "ytdlp_checking": "Checking for updates...",
+  "ytdlp_up_to_date": "Library is up to date.",
+  "ytdlp_available": "Update available!",
+  "ytdlp_updating": "Updating library...",
+  "ytdlp_finished_tpl": "Successfully updated!\nNew version: v{version}",
+  "ytdlp_error_tpl": "Update failed!\nError: {error}",
+
+  "updater_tab_title": "App Update",
+  "updater_tab_desc": "Check for new versions of Val's YouTube Downloader and view recent patch notes.",
+  "updater_check_btn": "Check for Updates",
+  "updater_checking": "Checking for app updates...",
+  "updater_patchnotes_title": "Patch Notes",
+  "updater_badge_current": "Current",
+  "updater_available_tpl": "Update v{version} available",
+  "updater_up_to_date_tpl": "Val's YouTube Downloader is up to date (v{version}).",
+  "updater_downloading_short": "Downloading installer and verifying integrity...",
+  "updater_downloading_long": "Downloading update and verifying integrity... The app will restart automatically afterwards.",
+  "updater_ready": "Ready for automatic installation",
+  "updater_ready_size_tpl": "Ready for automatic installation ({size})",
+  "updater_release_notes_btn": "Release Notes",
+  "updater_whats_new": "What's New (Release Notes)",
+  "updater_no_notes": "No detailed release notes were provided for this release.",
+  "updater_loading_btn": "Downloading...",
+  "updater_install_btn": "Update & Restart",
+  "updater_installing_btn": "Installing...",
+  "updater_uac_cancelled": "Update cancelled or administrator approval declined.",
+  "updater_failed_tpl": "Update failed: {error}",
+
+  "about_build_by": "Developed with ❤️ by Valnahrok",
+  "about_support_btn": "❤️ Support",
+
+  "toast_invalid_url": "Please enter a valid YouTube link.",
+  "toast_all_cancelled": "All downloads canceled.",
+  "toast_all_started": "Download queue started.",
+  "toast_file_open_failed": "File could not be opened.",
+  "toast_folder_open_failed": "Folder could not be opened.",
+  "toast_settings_saved": "Settings saved!",
+
+  "err_fetch_tpl": "Failed to fetch details: {error}",
+  "err_download_tpl": "Download error: {error}",
+
+  "startup_check_ytdlp": "Checking yt-dlp engine...",
+  "startup_install_ytdlp": "Installing yt-dlp...",
+  "startup_update_ytdlp": "Update available for yt-dlp...",
+  "startup_check_ffmpeg": "Checking FFmpeg...",
+  "startup_install_ffmpeg": "Downloading portable FFmpeg...",
+  "startup_extract_ffmpeg": "Extracting FFmpeg...",
+  "startup_install_js": "Downloading JS runtime (Deno) for YouTube...",
+  "startup_init": "Initializing app...",
+  "startup_done": "Installation complete!",
+
+  "patchnotes": [
+    {
+      "tag": "v1.1.2",
+      "name": "Val's YouTube Downloader v1.1.2",
+      "date": "2027-01-01",
+      "items": [
+        "Compile-time JSON locales: All German and English UI strings and the latest 5 release patch notes are now compiled cleanly from locales/en.json and locales/de.json with zero runtime disk cache.",
+        "Leaner & faster updater: Removed the local patchnotes.json cache and multi-release API fetch in favor of a direct latest-release check and zero-copy text rendering.",
+        "Full Rust codebase refactoring: Unified downloader engine context, single-pass bulk cancel cleanup, hardened GitHub tool download redirect checks, and zero-allocation UI hot paths."
+      ]
+    },
+    {
+      "tag": "v1.1.0",
+      "name": "Val's YouTube Downloader v1.1.0",
+      "date": "2027-01-01",
+      "items": [
+        "Completely silent auto-update (/VERYSILENT): After Windows UAC confirmation, the installer runs hidden in the background with no progress window and automatically restarts the app.",
+        "Localized patch notes dates: Release dates in the Update tab are formatted to match the active app language.",
+        "Cleaner theme names: Themes in Options are now concisely named Light, Dark, and Indigo."
+      ]
+    },
+    {
+      "tag": "v1.0.75",
+      "name": "Val's YouTube Downloader v1.0.75",
+      "date": "2027-01-01",
+      "items": [
+        "Improved performance & leaner updater: Reduced GitHub API overhead, added zero-copy release notes rendering, and shared theme button gradients.",
+        "Cleaner update pill behavior: Dismissing the update pill no longer re-opens it on background checks for the same version."
+      ]
+    },
+    {
+      "tag": "v1.0.7",
+      "name": "Val's YouTube Downloader v1.0.7",
+      "date": "2027-01-01",
+      "items": [
+        "New Update tab in Options (left of About) with a manual Check for Updates button and direct one-click install button when updates are available.",
+        "Recent release patch notes integrated directly in Options and localized to the active app language."
+      ]
+    },
+    {
+      "tag": "v1.0.6",
+      "name": "Val's YouTube Downloader v1.0.6",
+      "date": "2027-01-01",
+      "items": [
+        "New version pill in the titlebar and seamless borderless transition into the header bar.",
+        "Built-in silent auto-updater with GitHub Releases check, SHA-256 verification, and automatic restart.",
+        "Compact bottom-edge update notification pill styled for all themes (Indigo, Dark & Light) with Release Notes modal.",
+        "Versioned Windows installer (VYTD_<version>_x64.exe) with SHA256SUMS.txt and updater security hardening."
+      ]
+    }
+  ]
+}

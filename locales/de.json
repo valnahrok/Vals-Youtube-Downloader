@@ -1,0 +1,157 @@
+{
+  "app_title": "Val's YouTube Downloader",
+
+  "common_save": "Speichern",
+  "common_cancel": "Abbrechen",
+  "common_browse": "Durchsuchen",
+  "common_done": "✓ Fertig",
+  "common_error": "Fehler",
+  "common_check": "Prüfen",
+  "common_update": "Aktualisieren",
+  "common_later": "Später",
+  "common_installed_lbl": "Installiert:",
+
+  "main_paste_btn": "Link einfügen",
+  "main_paste_placeholder": "Link einfügen...",
+  "main_empty_state": "Füge einen YouTube-Link oben ein, um den Download zu starten.",
+  "main_cancel_all": "Alle abbrechen",
+  "main_start": "Starten",
+  "main_start_all": "Alle starten",
+  "main_clear_list": "Liste löschen",
+
+  "state_fetching": "Lade Details...",
+  "state_loading_details": "Lade Details...",
+  "state_queued": "Wartend",
+  "state_starting_download": "Starte Download...",
+  "state_converting": "Konvertiere...",
+  "state_paused": "Pausiert",
+  "state_canceled": "Abgebrochen",
+
+  "tab_general": "Allgemein",
+  "tab_themes": "Themes",
+  "tab_ytdlp": "YT-DLP",
+  "tab_update": "Update",
+  "tab_about": "Info",
+
+  "settings_lang_lbl": "Sprache:",
+  "settings_save_lbl": "Speicherort:",
+  "settings_folder_select_title": "Speicherort wählen",
+  "settings_format_lbl": "Qualität (Format):",
+  "settings_concurrent_lbl": "Gleichzeitige Downloads:",
+  "settings_embed_cover_lbl": "Cover-Art laden & einbetten (nur Audio):",
+  "settings_quality_high": "Hoch",
+  "settings_quality_very_high": "Sehr Hoch",
+  "settings_concurrent_safe": "Sicher",
+  "settings_concurrent_stable": "Stabil",
+
+  "themes_lbl": "Farbschema:",
+  "themes_desc": "Wähle das Erscheinungsbild der App. Änderungen werden sofort als Vorschau angezeigt.",
+  "theme_light_card": "Hell",
+  "theme_dark_card": "Dunkel",
+  "theme_indigo_card": "Indigo",
+
+  "ytdlp_title": "yt-dlp Aktualisierung",
+  "ytdlp_desc": "yt-dlp wird zum Laden von YouTube-Videos und Playlists verwendet. Aktualisiere die Bibliothek, falls Downloads fehlschlagen.",
+  "ytdlp_checking": "Prüfe auf Updates...",
+  "ytdlp_up_to_date": "Bibliothek ist aktuell.",
+  "ytdlp_available": "Update verfügbar!",
+  "ytdlp_updating": "Aktualisiere Bibliothek...",
+  "ytdlp_finished_tpl": "Erfolgreich aktualisiert!\nNeue Version: v{version}",
+  "ytdlp_error_tpl": "Aktualisierung fehlgeschlagen!\nFehler: {error}",
+
+  "updater_tab_title": "App-Aktualisierung",
+  "updater_tab_desc": "Prüfe auf neue Versionen von Val's YouTube Downloader und sieh dir die aktuellen Patchnotes an.",
+  "updater_check_btn": "Nach Updates suchen",
+  "updater_checking": "Prüfe auf App-Updates...",
+  "updater_patchnotes_title": "Patchnotes",
+  "updater_badge_current": "Aktuell",
+  "updater_available_tpl": "Update v{version} verfügbar",
+  "updater_up_to_date_tpl": "Val's YouTube Downloader ist aktuell (v{version}).",
+  "updater_downloading_short": "Lade Installer herunter und prüfe Integrität...",
+  "updater_downloading_long": "Lade Update herunter und prüfe Integrität... Die App startet danach automatisch neu.",
+  "updater_ready": "Bereit zur automatischen Installation",
+  "updater_ready_size_tpl": "Bereit zur automatischen Installation ({size})",
+  "updater_release_notes_btn": "Release Notes",
+  "updater_whats_new": "Neuerungen (Release Notes)",
+  "updater_no_notes": "Für dieses Release wurden keine detaillierten Release Notes hinterlegt.",
+  "updater_loading_btn": "Lade...",
+  "updater_install_btn": "Aktualisieren & neu starten",
+  "updater_installing_btn": "Installiere...",
+  "updater_uac_cancelled": "Update abgebrochen oder UAC-Freigabe verweigert.",
+  "updater_failed_tpl": "Update fehlgeschlagen: {error}",
+
+  "about_build_by": "Entwickelt mit ❤️ von Valnahrok",
+  "about_support_btn": "❤️ Unterstützen",
+
+  "toast_invalid_url": "Bitte gib einen gültigen YouTube-Link ein.",
+  "toast_all_cancelled": "Alle Downloads abgebrochen.",
+  "toast_all_started": "Download-Warteschlange gestartet.",
+  "toast_file_open_failed": "Datei konnte nicht geöffnet werden.",
+  "toast_folder_open_failed": "Ordner konnte nicht geöffnet werden.",
+  "toast_settings_saved": "Einstellungen gespeichert!",
+
+  "err_fetch_tpl": "Details konnten nicht geladen werden: {error}",
+  "err_download_tpl": "Download-Fehler: {error}",
+
+  "startup_check_ytdlp": "Prüfe yt-dlp Engine...",
+  "startup_install_ytdlp": "Installiere yt-dlp...",
+  "startup_update_ytdlp": "Update für yt-dlp verfügbar...",
+  "startup_check_ffmpeg": "Prüfe FFmpeg...",
+  "startup_install_ffmpeg": "Lade portables FFmpeg herunter...",
+  "startup_extract_ffmpeg": "Entpacke FFmpeg...",
+  "startup_install_js": "Lade JS-Runtime (Deno) für YouTube...",
+  "startup_init": "Initialisiere Programm...",
+  "startup_done": "Installation erfolgreich!",
+
+  "patchnotes": [
+    {
+      "tag": "v1.1.2",
+      "name": "Val's YouTube Downloader v1.1.2",
+      "date": "2027-01-01",
+      "items": [
+        "Statische JSON-Sprachdateien: Alle deutschen und englischen UI-Texte sowie die letzten 5 Patchnotes werden jetzt direkt zur Compile-Zeit aus locales/de.json und locales/en.json generiert.",
+        "Schlankerer & schnellerer Updater: Lokaler patchnotes.json-Cache und Mehrfach-Release-Abfrage entfernt — direkte Prüfung auf das neueste Release mit Zero-Copy-Textdarstellung.",
+        "Komplettes Rust-Refactoring: Einheitlicher Engine-Kontext, schneller Ein-Durchlauf-Cleanup beim Massenabbruch, abgesicherte GitHub-Redirect-Prüfungen und allokationsfreie UI-Hot-Paths."
+      ]
+    },
+    {
+      "tag": "v1.1.0",
+      "name": "Val's YouTube Downloader v1.1.0",
+      "date": "2027-01-01",
+      "items": [
+        "Komplett unsichtbares Auto-Update (/VERYSILENT): Nach der Windows-UAC-Bestätigung läuft der Installer vollständig im Hintergrund ohne Fortschrittsfenster durch und startet die App automatisch neu.",
+        "Deutsches Datumsformat in den Patchnotes: Release-Daten im Update-Tab werden passend zur App-Sprache formatiert.",
+        "Aufgeräumte Theme-Namen: Die Themes in den Optionen heißen jetzt kurz und klar Hell, Dunkel und Indigo."
+      ]
+    },
+    {
+      "tag": "v1.0.75",
+      "name": "Val's YouTube Downloader v1.0.75",
+      "date": "2027-01-01",
+      "items": [
+        "Verbesserte Performance & schlankerer Updater: Reduzierte GitHub-API-Anfragen, Zero-Copy-Rendering für Patchnotes und gemeinsame Theme-Button-Gradients.",
+        "Saubereres Update-Banner-Verhalten: Eine bereits geschlossene Update-Pill erscheint bei Hintergrund-Checks derselben Version nicht erneut."
+      ]
+    },
+    {
+      "tag": "v1.0.7",
+      "name": "Val's YouTube Downloader v1.0.7",
+      "date": "2027-01-01",
+      "items": [
+        "Neuer Update-Tab in den Optionen (links neben Info) mit manuellem „Nach Updates suchen“-Button und direktem Installations-Button bei neuen Versionen.",
+        "Aktuelle Release-Patchnotes direkt in den Optionen integriert und an die App-Sprache angepasst."
+      ]
+    },
+    {
+      "tag": "v1.0.6",
+      "name": "Val's YouTube Downloader v1.0.6",
+      "date": "2027-01-01",
+      "items": [
+        "Neue Versions-Pill in der Titlebar und nahtloser Übergang ohne Trennlinie in den Header.",
+        "Eingebauter Silent-Auto-Updater mit GitHub-Release-Prüfung, SHA-256-Verifizierung und automatischem Neustart.",
+        "Kompakte Update-Benachrichtigung am unteren Fensterrand passend zu allen Themes (Indigo, Dunkel & Hell) inkl. Release-Notes-Ansicht.",
+        "Versionierter Windows-Installer (VYTD_<version>_x64.exe) mit SHA256SUMS.txt sowie Sicherheits-Härtung des Updaters."
+      ]
+    }
+  ]
+}

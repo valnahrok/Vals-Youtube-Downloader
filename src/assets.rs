@@ -14,13 +14,30 @@ static SPLASH_LOGO_IMAGE: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
 static ABOUT_ICON_IMAGE: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
 static TITLEBAR_ICON_IMAGE: OnceLock<Option<Arc<RenderImage>>> = OnceLock::new();
 
-/// Convert an RGBA image buffer to GPUI's BGRA `RenderImage`.
-fn rgba_to_render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
+/// Convert an RGBA image buffer to GPUI's native BGRA `RenderImage` (R and B channels swapped).
+pub fn rgba_to_render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
     let (chunks, _) = rgba.as_chunks_mut::<4>();
     for px in chunks {
         px.swap(0, 2);
     }
     Arc::new(RenderImage::new(smallvec![Frame::new(rgba)]))
+}
+
+fn decode_embedded_app_icon() -> Option<image::DynamicImage> {
+    ImageReader::new(Cursor::new(APP_ICON_PNG))
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()
+}
+
+/// Downscale the embedded app icon with `Lanczos3` to a crisp 2x HiDPI square `RenderImage`,
+/// avoiding GPUI's unfiltered bilinear aliasing on thin icon rims.
+fn build_scaled_icon(target_px: u32) -> Option<Arc<RenderImage>> {
+    let rgba = decode_embedded_app_icon()?
+        .resize_exact(target_px, target_px, FilterType::Lanczos3)
+        .into_rgba8();
+    Some(rgba_to_render_image(rgba))
 }
 
 /// Build a razor-sharp circular splash-screen logo from the interior of `icon.png`:
@@ -30,11 +47,7 @@ fn rgba_to_render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
 pub fn splash_logo_image() -> Option<Arc<RenderImage>> {
     SPLASH_LOGO_IMAGE
         .get_or_init(|| {
-            let decoded = ImageReader::new(Cursor::new(APP_ICON_PNG))
-                .with_guessed_format()
-                .ok()?
-                .decode()
-                .ok()?;
+            let decoded = decode_embedded_app_icon()?;
 
             let (w, h) = (decoded.width(), decoded.height());
             let inset_x = (w as f32 * 0.065).round() as u32;
@@ -66,38 +79,17 @@ pub fn splash_logo_image() -> Option<Arc<RenderImage>> {
         .clone()
 }
 
-/// Build a Lanczos3-downscaled 2x HiDPI (`160x160`) version of `icon.png` for the `80x80` About tab,
-/// avoiding GPUI's unfiltered bilinear aliasing on thin icon rims.
+/// Build a Lanczos3-downscaled 2x HiDPI (`160x160`) version of `icon.png` for the About tab.
 pub fn about_icon_image() -> Option<Arc<RenderImage>> {
     ABOUT_ICON_IMAGE
-        .get_or_init(|| {
-            let decoded = ImageReader::new(Cursor::new(APP_ICON_PNG))
-                .with_guessed_format()
-                .ok()?
-                .decode()
-                .ok()?;
-            let rgba = decoded
-                .resize_exact(160, 160, FilterType::Lanczos3)
-                .into_rgba8();
-            Some(rgba_to_render_image(rgba))
-        })
+        .get_or_init(|| build_scaled_icon(160))
         .clone()
 }
 
 /// Build a Lanczos3-downscaled 2x HiDPI (`40x40`) version of `icon.png` for the custom titlebar.
 pub fn titlebar_icon_image() -> Option<Arc<RenderImage>> {
     TITLEBAR_ICON_IMAGE
-        .get_or_init(|| {
-            let decoded = ImageReader::new(Cursor::new(APP_ICON_PNG))
-                .with_guessed_format()
-                .ok()?
-                .decode()
-                .ok()?;
-            let rgba = decoded
-                .resize_exact(40, 40, FilterType::Lanczos3)
-                .into_rgba8();
-            Some(rgba_to_render_image(rgba))
-        })
+        .get_or_init(|| build_scaled_icon(40))
         .clone()
 }
 

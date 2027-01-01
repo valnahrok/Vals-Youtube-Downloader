@@ -38,9 +38,9 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "ytdlp_desc" => {
                 "yt-dlp wird zum Laden von YouTube-Videos und Playlists verwendet. Aktualisiere die Bibliothek, falls Downloads fehlschlagen."
             }
-            "theme_light_card" => "Hell (Classic)",
-            "theme_dark_card" => "Dunkel (Charcoal)",
-            "theme_dark_blue_card" => "Dunkel-Blau (Indigo)",
+            "theme_light_card" => "Hell",
+            "theme_dark_card" => "Dunkel",
+            "theme_dark_blue_card" => "Indigo",
             "update_btn" => "Aktualisieren",
             "check_btn" => "Prüfen",
             "installed_lbl" => "Installiert:",
@@ -132,9 +132,9 @@ pub fn tr(key: &str, lang: Language) -> &'static str {
             "ytdlp_desc" => {
                 "yt-dlp is used to fetch YouTube videos and playlists. Update the library if downloads start failing."
             }
-            "theme_light_card" => "Light (Classic)",
-            "theme_dark_card" => "Dark (Charcoal)",
-            "theme_dark_blue_card" => "Dark Blue (Indigo)",
+            "theme_light_card" => "Light",
+            "theme_dark_card" => "Dark",
+            "theme_dark_blue_card" => "Indigo",
             "check_btn" => "Check",
             "installed_lbl" => "Installed:",
             "update_checking" => "Checking for updates...",

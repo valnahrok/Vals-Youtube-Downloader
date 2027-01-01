@@ -319,6 +319,30 @@ fn format_release_date(raw: Option<&str>) -> String {
         .map_or_else(String::new, str::to_string)
 }
 
+/// Formats a stored ISO date (`YYYY-MM-DD`) for display according to the active app language:
+/// German uses `DD.MM.YYYY`, English keeps `YYYY-MM-DD`.
+pub fn format_display_date(iso_date: &str, lang: Language) -> String {
+    if lang == Language::De {
+        let bytes = iso_date.as_bytes();
+        if bytes.len() == 10
+            && bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+        {
+            return format!(
+                "{}.{}.{}",
+                &iso_date[8..10],
+                &iso_date[5..7],
+                &iso_date[0..4]
+            );
+        }
+    }
+    iso_date.to_string()
+}
+
 pub fn patchnotes_file() -> PathBuf {
     app_data_dir().join("patchnotes.json")
 }
@@ -649,7 +673,8 @@ pub async fn download_and_verify_installer(
 }
 
 /// Launches the verified Inno Setup installer elevated via Win32 `ShellExecuteW` (`runas`)
-/// in silent mode with `/LaunchApp=1` so the updated app automatically restarts upon completion.
+/// in `/VERYSILENT` mode with `/LaunchApp=1` so no wizard or progress window is shown and
+/// the updated app automatically restarts upon completion.
 pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -657,7 +682,7 @@ pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
-        const SW_SHOWNORMAL: i32 = 1;
+        const SW_HIDE: i32 = 0;
 
         let to_wide =
             |s: &OsStr| -> Vec<u16> { s.encode_wide().chain(std::iter::once(0)).collect() };
@@ -665,7 +690,7 @@ pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
         let verb = to_wide(OsStr::new("runas"));
         let file = to_wide(installer_path.as_os_str());
         let params = to_wide(OsStr::new(
-            "/SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTART /LaunchApp=1",
+            "/VERYSILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTART /LaunchApp=1",
         ));
 
         let ret = unsafe {
@@ -675,7 +700,7 @@ pub fn launch_silent_installer(installer_path: &Path) -> Result<()> {
                 file.as_ptr(),
                 params.as_ptr(),
                 std::ptr::null(),
-                SW_SHOWNORMAL,
+                SW_HIDE,
             )
         };
 
@@ -1115,5 +1140,19 @@ mod tests {
         assert_eq!(outcome.patchnotes[0].tag_name, "v1.0.6");
         assert_eq!(outcome.patchnotes[0].published_at, "2027-01-01");
         assert!(outcome.latest_update.is_none());
+    }
+
+    #[test]
+    fn formats_release_dates_for_de_and_en() {
+        assert_eq!(
+            format_display_date("2026-12-31", Language::De),
+            "31.12.2026"
+        );
+        assert_eq!(
+            format_display_date("2026-12-31", Language::En),
+            "2026-12-31"
+        );
+        assert_eq!(format_display_date("invalid", Language::De), "invalid");
+        assert_eq!(format_display_date("", Language::De), "");
     }
 }

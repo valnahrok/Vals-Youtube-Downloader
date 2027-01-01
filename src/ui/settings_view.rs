@@ -6,7 +6,8 @@ use gpui::{
 };
 
 use crate::app_updater::{
-    CURRENT_VERSION, CachedReleaseNote, format_bytes_mb, localized_release_notes, parse_semver,
+    CURRENT_VERSION, CachedReleaseNote, format_bytes_mb, format_display_date,
+    localized_release_notes, parse_semver,
 };
 use crate::assets::about_icon_image;
 use crate::i18n::{
@@ -1346,7 +1347,7 @@ fn render_patchnote_card(
                             .flex_shrink_0()
                             .text_size(px(11.0))
                             .text_color(text_dim)
-                            .child(entry.published_at.clone()),
+                            .child(format_display_date(&entry.published_at, lang)),
                     )
                 }),
         )

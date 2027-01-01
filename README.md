@@ -34,7 +34,7 @@ Paste any YouTube URL (or click **Insert Link** to grab it straight from your cl
 - **Automatic Cover Art & Metadata Tagging** — Looks up high-res album artwork (iTunes, Deezer, or YouTube fallback) and writes clean **ID3v2.3** (MP3) and **Vorbis** (OGG) tags including title, artist, album, and embedded JPEG cover art.
 - **Zero-Hassle Dependency Management** — Automatically downloads and manages `yt-dlp`, `FFmpeg`, and `Deno` in `%APPDATA%\ValsYoutubeDownloader\bin` on first launch, with a built-in updater and 24-hour startup update check cache.
 - **Built-In Silent Auto-Updater** — Automatically checks GitHub Releases for new versions, shows localized release notes, verifies installer integrity via `SHA256SUMS.txt`, and installs updates silently with automatic app restart.
-- **Native GPU-Accelerated UI** — Built on [GPUI](https://www.gpui.rs/) with a custom frameless Windows 11 titlebar, smooth toast notifications, an inline 4-tab Options panel, and **3 themes** (_Indigo Dark Blue_, _Dark Charcoal_, and _Light_).
+- **Native GPU-Accelerated UI** — Built on [GPUI](https://www.gpui.rs/) with a custom frameless Windows 11 titlebar, smooth toast notifications, an inline 5-tab Options panel, and **3 themes** (_Indigo_, _Dark_, and _Light_).
 - **Automatic Language Detection** — Detects your Windows UI language on first launch (German on German Windows, English everywhere else) and can be switched anytime in Options.
 - **Lightweight & Efficient** — Compact ~15.6 MB native executable, streaming file I/O with minimal memory footprint, and near-zero idle CPU usage.
 
@@ -67,7 +67,7 @@ Even though it was vibecoded end-to-end, it wasn't thrown together carelessly:
 
 ### Windows Installer (Recommended)
 
-1. Download **`VYTD_<version>_x64.exe`** (e.g. `VYTD_1.0.75_x64.exe`) from the [Releases](../../releases) page.
+1. Download **`VYTD_<version>_x64.exe`** (e.g. `VYTD_1.1.0_x64.exe`) from the [Releases](../../releases) page.
 2. Run the Inno Setup 6 installer (automatically matches your Windows language: German or English).
 3. Launch **Val's YouTube Downloader** — on first startup, `yt-dlp`, `FFmpeg`, and `Deno` are fetched automatically.
 

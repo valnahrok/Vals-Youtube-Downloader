@@ -9,7 +9,7 @@
 
   <p>
     <a href="https://valnahrok.github.io/Vals-Youtube-Downloader/"><img src="https://img.shields.io/badge/Website-Live-00f2fe?style=for-the-badge" alt="Website" /></a>
-    <img src="https://img.shields.io/badge/100%25-Vibecoded-a855f7?style=for-the-badge" alt="100% Vibecoded" />
+    <img src="https://img.shields.io/badge/Vibecoded-a855f7?style=for-the-badge" alt="Vibecoded" />
     <img src="https://img.shields.io/badge/Rust-2024-f97316?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
     <img src="https://img.shields.io/badge/UI-GPUI%200.3-00f2fe?style=for-the-badge" alt="GPUI" />
     <img src="https://img.shields.io/badge/Platform-Windows%2064--bit-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 64-bit" />
@@ -52,11 +52,11 @@ Paste any YouTube URL (or click **Insert Link** to grab it straight from your cl
 
 ---
 
-## 🤖 100% Vibecoded
+## 🤖 Vibecoded
 
-This entire project — from the GPUI interface, custom frameless window chrome, and asynchronous download engine to the metadata tagger, icons, and Inno Setup installer — is **100% vibecoded** through iterative AI-assisted development.
+This project — from the GPUI interface, custom frameless window chrome, and asynchronous download engine to the metadata tagger, icons, and Inno Setup installer — was **vibecoded** through iterative AI-assisted development.
 
-Even though it was vibecoded end-to-end, it wasn't thrown together carelessly:
+Even though it was vibecoded, it wasn't thrown together carelessly:
 
 - Strict Rust linting with **0 warnings** under `clippy::all`, `clippy::pedantic`, and `clippy::nursery`
 - Clean modular architecture (`src/downloader.rs`, `src/metadata.rs`, `src/updater.rs`, `src/app_updater.rs`, `src/settings.rs`, `src/ui/`)

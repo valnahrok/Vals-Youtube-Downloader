@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, BoxShadow, Context, FontWeight, MouseButton, ScrollHandle, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px, relative, rgba, svg,
+    AnyElement, BoxShadow, Context, FontWeight, MouseButton, ScrollHandle, SharedString, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgba, svg,
 };
 
 use crate::app_updater::{
@@ -63,6 +63,8 @@ impl AppUpdateState {
     }
 }
 
+/// Formats a single Markdown line (heading, bullet, or plain paragraph) into a GPUI element.
+/// Owning the stripped text at the GPUI boundary is required because `line` borrows a transient frame buffer.
 fn render_markdown_note_line(
     line: &str,
     accent: gpui::Hsla,
@@ -167,20 +169,20 @@ fn update_pill_subtitle(
     release_notes: &str,
     size_label: Option<&str>,
     lang: Language,
-) -> String {
+) -> SharedString {
     let s = t(lang);
     if let Some(err) = error {
-        return err.to_string();
+        return SharedString::from(err.to_string());
     }
     if let Some(line) = release_notes_preview(release_notes, lang) {
         return match size_label {
-            Some(sz) => format!("{line} • {sz}"),
-            None => line,
+            Some(sz) => SharedString::from(format!("{line} • {sz}")),
+            None => SharedString::from(line),
         };
     }
     size_label.map_or_else(
-        || s.updater_ready.to_string(),
-        |sz| tr_app_update_ready_size(lang, sz),
+        || SharedString::new_static(s.updater_ready),
+        |sz| SharedString::from(tr_app_update_ready_size(lang, sz)),
     )
 }
 

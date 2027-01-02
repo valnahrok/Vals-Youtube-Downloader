@@ -561,7 +561,7 @@ fn render_general_tab(
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
     let s = &draft.settings;
-    let lang = s.language;
+    let strings = t(s.language);
     let open_dd = draft.open_dropdown;
 
     let bitrate_options: Vec<(&'static str, Cow<'static, str>)> = match s.audio_format {
@@ -574,13 +574,13 @@ fn render_general_tab(
             ("128kbps", Cow::Borrowed("Normal (~128 kbps)")),
             (
                 "192kbps",
-                Cow::Owned(format!("{} (~192 kbps)", t(lang).settings_quality_high)),
+                Cow::Owned(format!("{} (~192 kbps)", strings.settings_quality_high)),
             ),
             (
                 "320kbps",
                 Cow::Owned(format!(
                     "{} (~320 kbps)",
-                    t(lang).settings_quality_very_high
+                    strings.settings_quality_very_high
                 )),
             ),
         ],
@@ -613,15 +613,15 @@ fn render_general_tab(
     let concurrent_options: [(usize, Cow<'static, str>); 3] = [
         (
             1usize,
-            Cow::Owned(format!("1 ({})", t(lang).settings_concurrent_safe)),
+            Cow::Owned(format!("1 ({})", strings.settings_concurrent_safe)),
         ),
         (
             2usize,
-            Cow::Owned(format!("2 ({})", t(lang).settings_concurrent_safe)),
+            Cow::Owned(format!("2 ({})", strings.settings_concurrent_safe)),
         ),
         (
             3usize,
-            Cow::Owned(format!("3 ({})", t(lang).settings_concurrent_stable)),
+            Cow::Owned(format!("3 ({})", strings.settings_concurrent_stable)),
         ),
     ];
 
@@ -630,7 +630,7 @@ fn render_general_tab(
     let btn_secondary_bg = theme.btn_secondary_gradient();
     let btn_secondary_hover_bg = theme.btn_secondary_hover_gradient();
     let btn_secondary_border = theme.btn_secondary_border();
-    let cover_text = t(lang).settings_embed_cover_lbl.trim_end_matches(':');
+    let cover_text = strings.settings_embed_cover_lbl.trim_end_matches(':');
 
     // Centered 620px column fits identically at min (750px) and larger window widths
     let full_dd_width = px(620.0);
@@ -644,13 +644,13 @@ fn render_general_tab(
         .flex()
         .flex_col()
         .gap(px(16.0))
-        // 1. Sprache (ganz oben)
+        // 1. Language selector (top field)
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(t(lang).settings_lang_lbl, theme))
+                .child(render_field_label(strings.settings_lang_lbl, theme))
                 .child(render_dropdown(
                     "language",
                     OpenDropdown::Language,
@@ -663,13 +663,13 @@ fn render_general_tab(
                     ValsDownloaderApp::update_draft_language,
                 )),
         )
-        // 2. Speicherort
+        // 2. Output directory selector
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(t(lang).settings_save_lbl, theme))
+                .child(render_field_label(strings.settings_save_lbl, theme))
                 .child(
                     div()
                         .flex()
@@ -711,17 +711,17 @@ fn render_general_tab(
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.pick_download_directory(cx);
                                 }))
-                                .child(t(lang).common_browse),
+                                .child(strings.common_browse),
                         ),
                 ),
         )
-        // 3. Qualität (Format & Bitrate)
+        // 3. Output format & quality/bitrate pair
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(t(lang).settings_format_lbl, theme))
+                .child(render_field_label(strings.settings_format_lbl, theme))
                 .child(
                     div()
                         .flex()
@@ -750,13 +750,13 @@ fn render_general_tab(
                         ))),
                 ),
         )
-        // 4. Gleichzeitige Downloads
+        // 4. Concurrent download limit
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(render_field_label(t(lang).settings_concurrent_lbl, theme))
+                .child(render_field_label(strings.settings_concurrent_lbl, theme))
                 .child(render_dropdown(
                     "concurrent",
                     OpenDropdown::Concurrent,
@@ -820,12 +820,70 @@ fn render_general_tab(
         )
 }
 
+/// Shared card header used by both the YT-DLP and App Update tabs
+/// (icon + bold title, right-aligned installed version pill, description text, and hairline divider).
+fn render_tool_card_header(
+    icon_path: &'static str,
+    title: &'static str,
+    badge_text: String,
+    desc: &'static str,
+    theme: &Theme,
+) -> impl IntoElement {
+    let accent_cyan = theme.accent_cyan;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(9.0))
+                        .child(svg().path(icon_path).size(px(16.0)).text_color(accent_cyan))
+                        .child(
+                            div()
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_main)
+                                .child(title),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(10.0))
+                        .py(px(3.5))
+                        .rounded(px(999.0))
+                        .bg(theme.tab_active_gradient())
+                        .border_1()
+                        .border_color(accent_cyan.opacity(0.45))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(accent_cyan)
+                        .child(badge_text),
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(12.6))
+                .text_color(theme.text_muted)
+                .child(desc),
+        )
+        .child(div().w_full().h(px(1.0)).bg(theme.border_glass))
+}
+
 fn render_ytdlp_tab(
     lang: Language,
     ytdlp_status: &YtdlpStatus,
     theme: &Theme,
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
+    let strings = t(lang);
     let ytdlp_busy = matches!(
         ytdlp_status.state,
         YtdlpUpdateState::Checking | YtdlpUpdateState::Updating
@@ -833,12 +891,12 @@ fn render_ytdlp_tab(
 
     let ytdlp_msg = match ytdlp_status.state {
         YtdlpUpdateState::Idle => String::new(),
-        YtdlpUpdateState::Checking => t(lang).ytdlp_checking.to_string(),
-        YtdlpUpdateState::UpToDate => t(lang).ytdlp_up_to_date.to_string(),
+        YtdlpUpdateState::Checking => strings.ytdlp_checking.to_string(),
+        YtdlpUpdateState::UpToDate => strings.ytdlp_up_to_date.to_string(),
         YtdlpUpdateState::UpdateAvailable => {
-            format!("{} v{}", t(lang).ytdlp_available, ytdlp_status.version)
+            format!("{} v{}", strings.ytdlp_available, ytdlp_status.version)
         }
-        YtdlpUpdateState::Updating => t(lang).ytdlp_updating.to_string(),
+        YtdlpUpdateState::Updating => strings.ytdlp_updating.to_string(),
         YtdlpUpdateState::Finished => tr_update_finished(lang, &ytdlp_status.version),
         YtdlpUpdateState::Error => tr_update_error(lang, &ytdlp_status.error),
     };
@@ -878,55 +936,13 @@ fn render_ytdlp_tab(
                 .flex()
                 .flex_col()
                 .gap(px(14.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(9.0))
-                                .child(
-                                    svg()
-                                        .path("icons/wrench.svg")
-                                        .size(px(16.0))
-                                        .text_color(accent_cyan),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(15.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(text_main)
-                                        .child(t(lang).ytdlp_title),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(3.5))
-                                .rounded(px(999.0))
-                                .bg(theme.tab_active_gradient())
-                                .border_1()
-                                .border_color(accent_cyan.opacity(0.45))
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(accent_cyan)
-                                .child(format!(
-                                    "{} {version_display}",
-                                    t(lang).common_installed_lbl
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.8))
-                        .text_color(text_muted)
-                        .child(t(lang).ytdlp_desc),
-                )
-                .child(div().w_full().h(px(1.0)).bg(border_glass))
+                .child(render_tool_card_header(
+                    "icons/wrench.svg",
+                    strings.ytdlp_title,
+                    format!("{} {version_display}", strings.common_installed_lbl),
+                    strings.ytdlp_desc,
+                    theme,
+                ))
                 .child(
                     div()
                         .flex()
@@ -956,7 +972,7 @@ fn render_ytdlp_tab(
                                             this.check_ytdlp_update(cx);
                                         }))
                                 })
-                                .child(t(lang).common_check),
+                                .child(strings.common_check),
                         )
                         .child(
                             // Distinct emerald-green primary Update button
@@ -982,7 +998,7 @@ fn render_ytdlp_tab(
                                             this.run_ytdlp_update(cx);
                                         }))
                                 })
-                                .child(t(lang).common_update),
+                                .child(strings.common_update),
                         ),
                 )
                 .when(!ytdlp_msg.is_empty(), |d| {
@@ -1059,8 +1075,8 @@ fn render_app_update_tab(
     theme: &Theme,
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
+    let strings = t(lang);
     let checking = app_update.check_state == AppUpdateCheckState::Checking;
-    let accent_cyan = theme.accent_cyan;
     let status_done = theme.status_done;
     let border_glass = theme.border_glass;
     let surface_subtle = theme.surface_subtle;
@@ -1072,7 +1088,6 @@ fn render_app_update_tab(
     let install_hover_bg = theme.btn_success_hover_gradient();
 
     let status_banner = app_update_status_banner(lang, app_update, theme);
-
     let current_semver = parse_semver(CURRENT_VERSION);
 
     div()
@@ -1095,55 +1110,13 @@ fn render_app_update_tab(
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(9.0))
-                                .child(
-                                    svg()
-                                        .path("icons/sparkles.svg")
-                                        .size(px(16.0))
-                                        .text_color(accent_cyan),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(15.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(text_main)
-                                        .child(t(lang).updater_tab_title),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(3.5))
-                                .rounded(px(999.0))
-                                .bg(theme.tab_active_gradient())
-                                .border_1()
-                                .border_color(accent_cyan.opacity(0.45))
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(accent_cyan)
-                                .child(format!(
-                                    "{} v{CURRENT_VERSION}",
-                                    t(lang).common_installed_lbl
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.6))
-                        .text_color(text_muted)
-                        .child(t(lang).updater_tab_desc),
-                )
-                .child(div().w_full().h(px(1.0)).bg(border_glass))
+                .child(render_tool_card_header(
+                    "icons/sparkles.svg",
+                    strings.updater_tab_title,
+                    format!("{} v{CURRENT_VERSION}", strings.common_installed_lbl),
+                    strings.updater_tab_desc,
+                    theme,
+                ))
                 .child(if app_update.downloading {
                     div()
                         .w_full()
@@ -1182,7 +1155,7 @@ fn render_app_update_tab(
                                             this.check_app_update_manual(cx);
                                         }))
                                 })
-                                .child(t(lang).updater_check_btn),
+                                .child(strings.updater_check_btn),
                         )
                         .when(app_update.release.is_some(), |row| {
                             row.child(
@@ -1217,7 +1190,7 @@ fn render_app_update_tab(
                                             .size(px(13.0))
                                             .text_color(status_done),
                                     )
-                                    .child(t(lang).updater_install_btn),
+                                    .child(strings.updater_install_btn),
                             )
                         })
                         .into_any_element()
@@ -1246,7 +1219,7 @@ fn render_app_update_tab(
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .child(render_field_label(t(lang).updater_patchnotes_title, theme))
+                .child(render_field_label(strings.updater_patchnotes_title, theme))
                 .children(
                     patchnotes(lang)
                         .iter()

@@ -101,6 +101,15 @@
 
   "patchnotes": [
     {
+      "tag": "v1.1.5",
+      "name": "Val's YouTube Downloader v1.1.5",
+      "date": "2027-01-02",
+      "items": [
+        "Even smoother interface: Opening Options skips unnecessary background list rendering, and the scrollbar behaves more precisely.",
+        "Stricter link checks & lower memory use: Pasted YouTube links are validated more strictly and playlists use less memory."
+      ]
+    },
+    {
       "tag": "v1.1.4",
       "name": "Val's YouTube Downloader v1.1.4",
       "date": "2027-01-02",
@@ -134,15 +143,6 @@
         "Completely silent updates: After your confirmation, new versions install quietly in the background with no extra window and restart the app automatically.",
         "Localized dates: Release dates in the Update tab automatically match your chosen language.",
         "Cleaner theme names: Themes in Options are now simply named Light, Dark, and Indigo."
-      ]
-    },
-    {
-      "tag": "v1.0.75",
-      "name": "Val's YouTube Downloader v1.0.75",
-      "date": "2027-01-01",
-      "items": [
-        "Faster, lighter update checks: Checking for new versions is quicker and uses fewer background requests.",
-        "Stays dismissed: Once you close the update notification bar, it won't pop back up for the same version."
       ]
     }
   ]

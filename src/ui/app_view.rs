@@ -30,6 +30,45 @@ use crate::ui::update_view::{
 };
 use crate::updater::{YtdlpStatus, YtdlpUpdateState};
 
+/// Precomputed geometry for the custom overlay scrollbar, shared between mouse hit-testing
+/// and the GPUI canvas painter so drag offsets always match painted pixels 1:1.
+#[derive(Debug, Clone, Copy)]
+struct ScrollbarMetrics {
+    track_top: f32,
+    track_h: f32,
+    thumb_y: f32,
+    thumb_h: f32,
+    max_scroll: f32,
+}
+
+fn compute_scrollbar_metrics(handle: &UniformListScrollHandle) -> Option<ScrollbarMetrics> {
+    let state = handle.0.borrow();
+    let base = &state.base_handle;
+    let max_scroll = f32::from(base.max_offset().y);
+    if max_scroll <= 1.0 {
+        return None;
+    }
+    let bounds = base.bounds();
+    let viewport_h = f32::from(bounds.size.height);
+    if viewport_h <= 16.0 {
+        return None;
+    }
+    let track_top = f32::from(bounds.origin.y) + 6.0;
+    let track_h = (viewport_h - 12.0).max(24.0);
+    let total_h = viewport_h + max_scroll;
+    let thumb_h = ((viewport_h / total_h) * track_h).clamp(28.0, track_h);
+    let scroll_y = (-f32::from(base.offset().y)).clamp(0.0, max_scroll);
+    let travel = (track_h - thumb_h).max(1.0);
+    let thumb_y = (scroll_y / max_scroll) * travel;
+    Some(ScrollbarMetrics {
+        track_top,
+        track_h,
+        thumb_y,
+        thumb_h,
+        max_scroll,
+    })
+}
+
 pub struct ValsDownloaderApp {
     pub settings: AppSettings,
     last_saved_settings: AppSettings,
@@ -260,7 +299,15 @@ impl ValsDownloaderApp {
         });
     }
 
-    /// Returns `true` if view state changed and requires a re-render.
+    fn cache_ytdlp_check(&mut self, version: &str, checked_at: u64, cx: &Context<Self>) {
+        self.settings.last_ytdlp_check = Some(checked_at);
+        if !version.is_empty() && version != "0.0.0" {
+            self.settings.cached_ytdlp_version = Some(version.to_string());
+        }
+        self.persist_settings_if_dirty(cx);
+    }
+
+    /// Applies one backend `ManagerEvent` to foreground UI state; returns `true` if a re-render is needed.
     fn handle_manager_event(&mut self, event: ManagerEvent, cx: &mut Context<Self>) -> bool {
         match event {
             ManagerEvent::StartupProgress { percent, status } => {
@@ -273,11 +320,7 @@ impl ValsDownloaderApp {
                 checked_at,
             } => {
                 if let Some(ts) = checked_at {
-                    self.settings.last_ytdlp_check = Some(ts);
-                    if !ytdlp_version.is_empty() && ytdlp_version != "0.0.0" {
-                        self.settings.cached_ytdlp_version = Some(ytdlp_version.clone());
-                    }
-                    self.persist_settings_if_dirty(cx);
+                    self.cache_ytdlp_check(&ytdlp_version, ts, cx);
                 }
                 self.ytdlp_status.version = ytdlp_version;
                 self.is_app_loading = false;
@@ -326,22 +369,18 @@ impl ValsDownloaderApp {
                 }
             }
             ManagerEvent::DownloadRemoved(id) => {
-                let prev_len = self.downloads.len();
-                let mut i = 0;
-                while i < self.downloads.len() {
-                    if self.downloads[i].id == id {
-                        let removed = self.downloads.remove(i);
-                        if let Some(img) = removed.thumbnail {
-                            cx.drop_image(img, None);
-                        }
-                    } else {
-                        i += 1;
-                    }
-                }
                 if self.hovered_row_id.as_ref() == Some(&id) {
                     self.hovered_row_id = None;
                 }
-                self.downloads.len() != prev_len
+                if let Some(pos) = self.downloads.iter().position(|d| d.id == id) {
+                    let removed = self.downloads.remove(pos);
+                    if let Some(img) = removed.thumbnail {
+                        cx.drop_image(img, None);
+                    }
+                    true
+                } else {
+                    false
+                }
             }
             ManagerEvent::DownloadsReplaced(list) => {
                 // Keep cached GPU thumbnails for surviving rows and explicitly drop textures
@@ -387,11 +426,7 @@ impl ValsDownloaderApp {
                     status.state,
                     YtdlpUpdateState::UpToDate | YtdlpUpdateState::Finished
                 ) {
-                    self.settings.last_ytdlp_check = Some(now_unix_secs());
-                    if !status.version.is_empty() && status.version != "0.0.0" {
-                        self.settings.cached_ytdlp_version = Some(status.version.clone());
-                    }
-                    self.persist_settings_if_dirty(cx);
+                    self.cache_ytdlp_check(&status.version, now_unix_secs(), cx);
                 }
                 self.ytdlp_status = status;
                 true
@@ -581,26 +616,8 @@ impl ValsDownloaderApp {
         self.engine.send(ManagerCommand::ClearFinished);
     }
 
-    fn scrollbar_metrics(&self) -> Option<(f32, f32, f32, f32, f32)> {
-        let state = self.list_scroll_handle.0.borrow();
-        let base = &state.base_handle;
-        let max_scroll = f32::from(base.max_offset().y);
-        if max_scroll <= 1.0 {
-            return None;
-        }
-        let bounds = base.bounds();
-        let viewport_h = f32::from(bounds.size.height);
-        if viewport_h <= 16.0 {
-            return None;
-        }
-        let track_top = f32::from(bounds.origin.y) + 6.0;
-        let track_h = (viewport_h - 12.0).max(24.0);
-        let total_h = viewport_h + max_scroll;
-        let thumb_h = ((viewport_h / total_h) * track_h).clamp(28.0, track_h);
-        let scroll_y = (-f32::from(base.offset().y)).clamp(0.0, max_scroll);
-        let travel = (track_h - thumb_h).max(1.0);
-        let thumb_y = (scroll_y / max_scroll) * travel;
-        Some((track_top, track_h, thumb_y, thumb_h, max_scroll))
+    fn scrollbar_metrics(&self) -> Option<ScrollbarMetrics> {
+        compute_scrollbar_metrics(&self.list_scroll_handle)
     }
 
     fn set_list_scroll_y(&self, new_scroll_y: f32) {
@@ -617,18 +634,17 @@ impl ValsDownloaderApp {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        let Some((track_top, track_h, thumb_y, thumb_h, max_scroll)) = self.scrollbar_metrics()
-        else {
+        let Some(m) = self.scrollbar_metrics() else {
             return;
         };
-        let click_rel_y = f32::from(event.position.y) - track_top;
-        if click_rel_y >= thumb_y && click_rel_y <= thumb_y + thumb_h {
-            self.scrollbar_drag_offset = Some(click_rel_y - thumb_y);
+        let click_rel_y = f32::from(event.position.y) - m.track_top;
+        if click_rel_y >= m.thumb_y && click_rel_y <= m.thumb_y + m.thumb_h {
+            self.scrollbar_drag_offset = Some(click_rel_y - m.thumb_y);
         } else {
-            let travel = (track_h - thumb_h).max(1.0);
-            let target_thumb_y = thumb_h.mul_add(-0.5, click_rel_y).clamp(0.0, travel);
-            self.set_list_scroll_y((target_thumb_y / travel) * max_scroll);
-            self.scrollbar_drag_offset = Some(thumb_h * 0.5);
+            let travel = (m.track_h - m.thumb_h).max(1.0);
+            let target_thumb_y = m.thumb_h.mul_add(-0.5, click_rel_y).clamp(0.0, travel);
+            self.set_list_scroll_y((target_thumb_y / travel) * m.max_scroll);
+            self.scrollbar_drag_offset = Some(m.thumb_h * 0.5);
         }
         cx.notify();
     }
@@ -642,15 +658,15 @@ impl ValsDownloaderApp {
         let Some(grab_offset) = self.scrollbar_drag_offset else {
             return;
         };
-        let Some((track_top, track_h, _, thumb_h, max_scroll)) = self.scrollbar_metrics() else {
+        let Some(m) = self.scrollbar_metrics() else {
             self.scrollbar_drag_offset = None;
             cx.notify();
             return;
         };
-        let travel = (track_h - thumb_h).max(1.0);
+        let travel = (m.track_h - m.thumb_h).max(1.0);
         let target_thumb_y =
-            (f32::from(event.position.y) - track_top - grab_offset).clamp(0.0, travel);
-        self.set_list_scroll_y((target_thumb_y / travel) * max_scroll);
+            (f32::from(event.position.y) - m.track_top - grab_offset).clamp(0.0, travel);
+        self.set_list_scroll_y((target_thumb_y / travel) * m.max_scroll);
         cx.notify();
     }
 
@@ -1383,15 +1399,15 @@ impl ValsDownloaderApp {
                     ),
             )
     }
-}
-
-impl Render for ValsDownloaderApp {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active_mode = self.active_theme_mode();
-        let theme = Theme::from_mode(active_mode);
-        let lang = self.settings.language;
+    /// Renders the download queue controls row and virtualized download list card.
+    /// Called only when the inline Options view is closed so zero list work runs behind Options.
+    fn render_downloads_panel(
+        &self,
+        lang: Language,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let strings = t(lang);
-
         let mut active_count = 0usize;
         let mut paused_count = 0usize;
         let mut finished_count = 0usize;
@@ -1411,25 +1427,11 @@ impl Render for ValsDownloaderApp {
         } else {
             strings.common_cancel
         };
-
-        let input_focused = self.url_input.read(cx).focus_handle(cx).is_focused(window)
-            && window.is_window_active();
         let accent_cyan = theme.accent_cyan;
         let accent_cyan_subtle = theme.accent_cyan_subtle;
         let btn_primary_bg = theme.btn_primary_gradient();
         let btn_primary_hover_bg = theme.btn_primary_hover_gradient();
         let btn_primary_border = theme.btn_primary_border();
-
-        // Subtle ambient top cyber glow ONLY for Dark Blue (Indigo); Charcoal & Light stay pure neutral
-        let bg_ambient = if active_mode == ThemeMode::DarkBlue {
-            linear_gradient(
-                180.0,
-                linear_color_stop(theme.bg_dark.blend(theme.primary_purple.opacity(0.07)), 0.0),
-                linear_color_stop(theme.bg_dark, 0.55),
-            )
-        } else {
-            theme.bg_dark.into()
-        };
 
         // Virtualized O(visible_rows) downloads list — zero per-frame Vec<DownloadItem> cloning!
         let list_content = if self.downloads.is_empty() {
@@ -1503,7 +1505,7 @@ impl Render for ValsDownloaderApp {
                     .size_full()
                     .track_scroll(&self.list_scroll_handle),
                 )
-                // Custom interactive overlay scrollbar synced directly with uniform_list's ScrollHandle
+                // Custom interactive overlay scrollbar synced with uniform_list's ScrollHandle
                 .child(
                     div()
                         .id("downloads-scrollbar")
@@ -1528,22 +1530,11 @@ impl Render for ValsDownloaderApp {
                             canvas(
                                 |_, _, _| {},
                                 move |bounds, (), window, _cx| {
-                                    let state = scroll_handle_for_paint.0.borrow();
-                                    let base = &state.base_handle;
-                                    let max_scroll = f32::from(base.max_offset().y);
-                                    if max_scroll <= 1.0 {
+                                    let Some(m) =
+                                        compute_scrollbar_metrics(&scroll_handle_for_paint)
+                                    else {
                                         return;
-                                    }
-                                    let viewport_h = f32::from(base.bounds().size.height).max(1.0);
-                                    let total_h = viewport_h + max_scroll;
-                                    let track_h = f32::from(bounds.size.height).max(1.0);
-                                    let thumb_h =
-                                        ((viewport_h / total_h) * track_h).clamp(28.0, track_h);
-                                    let scroll_y =
-                                        (-f32::from(base.offset().y)).clamp(0.0, max_scroll);
-                                    let travel = (track_h - thumb_h).max(1.0);
-                                    let thumb_y = (scroll_y / max_scroll) * travel;
-
+                                    };
                                     let bar_x = bounds.origin.x + px(2.0);
                                     let bar_w = px(6.0);
                                     let radii = Corners::all(px(3.0));
@@ -1562,8 +1553,8 @@ impl Render for ValsDownloaderApp {
                                     // Thumb
                                     let mut thumb_quad = fill(
                                         Bounds::new(
-                                            point(bar_x, bounds.origin.y + px(thumb_y)),
-                                            size(bar_w, px(thumb_h)),
+                                            point(bar_x, bounds.origin.y + px(m.thumb_y)),
+                                            size(bar_w, px(m.thumb_h)),
                                         ),
                                         sb_thumb_color,
                                     );
@@ -1577,9 +1568,173 @@ impl Render for ValsDownloaderApp {
                 .into_any_element()
         };
 
-        let is_maximized = window.is_maximized();
-        let text_main = theme.text_main;
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            // Control Row
+            .child(
+                div()
+                    .w_full()
+                    .px(px(40.0))
+                    .py(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .flex_shrink_0()
+                    // Left: Start All / Start button when paused tracks (e.g. playlists) are waiting
+                    .child(div().flex().items_center().when(paused_count > 0, |d| {
+                        let start_btn_text = if paused_count > 1 {
+                            SharedString::from(format!(
+                                "{} ({paused_count})",
+                                strings.main_start_all
+                            ))
+                        } else {
+                            SharedString::new_static(strings.main_start)
+                        };
+                        d.child(
+                            div()
+                                .id("btn-start-all")
+                                .h(px(28.0))
+                                .px(px(13.0))
+                                .rounded(px(8.0))
+                                .bg(btn_primary_bg)
+                                .border_1()
+                                .border_color(btn_primary_border)
+                                .flex()
+                                .items_center()
+                                .gap(px(7.0))
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(accent_cyan)
+                                .cursor_pointer()
+                                .hover(move |s| {
+                                    s.bg(btn_primary_hover_bg).border_color(accent_cyan)
+                                })
+                                .active(|s| s.opacity(0.85))
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    this.start_all_downloads();
+                                }))
+                                .child(
+                                    svg()
+                                        .path("icons/play.svg")
+                                        .size(px(11.0))
+                                        .text_color(accent_cyan),
+                                )
+                                .child(start_btn_text),
+                        )
+                    }))
+                    // Right: Cancel All & Clear List controls
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .id("btn-cancel-all")
+                                    .px(px(8.0))
+                                    .py(px(4.0))
+                                    .rounded(px(4.0))
+                                    .text_size(px(12.8))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if active_count > 0 {
+                                        accent_cyan
+                                    } else {
+                                        theme.text_dim
+                                    })
+                                    .when(active_count > 0, |d| {
+                                        d.cursor_pointer()
+                                            .hover(move |s| s.bg(accent_cyan_subtle))
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                this.cancel_all_downloads();
+                                            }))
+                                    })
+                                    .child(cancel_btn_text),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_dim)
+                                    .child("•"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-clear-list")
+                                    .px(px(8.0))
+                                    .py(px(4.0))
+                                    .rounded(px(4.0))
+                                    .text_size(px(12.8))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if finished_count > 0 {
+                                        accent_cyan
+                                    } else {
+                                        theme.text_dim
+                                    })
+                                    .when(finished_count > 0, |d| {
+                                        d.cursor_pointer()
+                                            .hover(move |s| s.bg(accent_cyan_subtle))
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                this.clear_finished();
+                                            }))
+                                    })
+                                    .child(strings.main_clear_list),
+                            ),
+                    ),
+            )
+            // Downloads Glass List Card
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .px(px(40.0))
+                    .pb(px(32.0))
+                    .child(
+                        div()
+                            .size_full()
+                            .bg(theme.bg_card)
+                            .border_1()
+                            .border_color(theme.border_glass)
+                            .rounded(px(12.0))
+                            .overflow_hidden()
+                            .shadow(vec![BoxShadow {
+                                color: rgba(0x0000004d).into(),
+                                offset: point(px(0.0), px(8.0)),
+                                blur_radius: px(32.0),
+                                spread_radius: px(0.0),
+                                inset: false,
+                            }])
+                            .child(list_content),
+                    ),
+            )
+    }
+}
 
+impl Render for ValsDownloaderApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_mode = self.active_theme_mode();
+        let theme = Theme::from_mode(active_mode);
+        let lang = self.settings.language;
+
+        let input_focused = self.url_input.read(cx).focus_handle(cx).is_focused(window)
+            && window.is_window_active();
+
+        // Subtle ambient top cyber glow ONLY for Dark Blue (Indigo); Charcoal & Light stay pure neutral
+        let bg_ambient = if active_mode == ThemeMode::DarkBlue {
+            linear_gradient(
+                180.0,
+                linear_color_stop(theme.bg_dark.blend(theme.primary_purple.opacity(0.07)), 0.0),
+                linear_color_stop(theme.bg_dark, 0.55),
+            )
+        } else {
+            theme.bg_dark.into()
+        };
+
+        let is_maximized = window.is_maximized();
         let mut root = div()
             .relative()
             .size_full()
@@ -1587,7 +1742,7 @@ impl Render for ValsDownloaderApp {
             .flex_col()
             .font_family("Segoe UI")
             .bg(bg_ambient)
-            .text_color(text_main)
+            .text_color(theme.text_main)
             .overflow_hidden()
             .on_mouse_move(cx.listener(Self::on_root_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
@@ -1613,144 +1768,7 @@ impl Render for ValsDownloaderApp {
                     )),
             );
         } else {
-            root = root
-                // Control Row
-                .child(
-                    div()
-                        .w_full()
-                        .px(px(40.0))
-                        .py(px(12.0))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(10.0))
-                        .flex_shrink_0()
-                        // Left: Start All / Start button when paused tracks (e.g. playlists) are waiting
-                        .child(div().flex().items_center().when(paused_count > 0, |d| {
-                            let start_btn_text = if paused_count > 1 {
-                                SharedString::from(format!(
-                                    "{} ({paused_count})",
-                                    strings.main_start_all
-                                ))
-                            } else {
-                                SharedString::new_static(strings.main_start)
-                            };
-                            d.child(
-                                div()
-                                    .id("btn-start-all")
-                                    .h(px(28.0))
-                                    .px(px(13.0))
-                                    .rounded(px(8.0))
-                                    .bg(btn_primary_bg)
-                                    .border_1()
-                                    .border_color(btn_primary_border)
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(accent_cyan)
-                                    .cursor_pointer()
-                                    .hover(move |s| {
-                                        s.bg(btn_primary_hover_bg).border_color(accent_cyan)
-                                    })
-                                    .active(|s| s.opacity(0.85))
-                                    .on_click(cx.listener(|this, _, _, _| {
-                                        this.start_all_downloads();
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/play.svg")
-                                            .size(px(11.0))
-                                            .text_color(accent_cyan),
-                                    )
-                                    .child(start_btn_text),
-                            )
-                        }))
-                        // Right: Cancel All & Clear List controls
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.0))
-                                .child(
-                                    div()
-                                        .id("btn-cancel-all")
-                                        .px(px(8.0))
-                                        .py(px(4.0))
-                                        .rounded(px(4.0))
-                                        .text_size(px(12.8))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if active_count > 0 {
-                                            accent_cyan
-                                        } else {
-                                            theme.text_dim
-                                        })
-                                        .when(active_count > 0, |d| {
-                                            d.cursor_pointer()
-                                                .hover(move |s| s.bg(accent_cyan_subtle))
-                                                .on_click(cx.listener(|this, _, _, _| {
-                                                    this.cancel_all_downloads();
-                                                }))
-                                        })
-                                        .child(cancel_btn_text),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_dim)
-                                        .child("•"),
-                                )
-                                .child(
-                                    div()
-                                        .id("btn-clear-list")
-                                        .px(px(8.0))
-                                        .py(px(4.0))
-                                        .rounded(px(4.0))
-                                        .text_size(px(12.8))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if finished_count > 0 {
-                                            accent_cyan
-                                        } else {
-                                            theme.text_dim
-                                        })
-                                        .when(finished_count > 0, |d| {
-                                            d.cursor_pointer()
-                                                .hover(move |s| s.bg(accent_cyan_subtle))
-                                                .on_click(cx.listener(|this, _, _, _| {
-                                                    this.clear_finished();
-                                                }))
-                                        })
-                                        .child(strings.main_clear_list),
-                                ),
-                        ),
-                )
-                // Downloads Glass List Card
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .px(px(40.0))
-                        .pb(px(32.0))
-                        .child(
-                            div()
-                                .size_full()
-                                .bg(theme.bg_card)
-                                .border_1()
-                                .border_color(theme.border_glass)
-                                .rounded(px(12.0))
-                                .overflow_hidden()
-                                .shadow(vec![BoxShadow {
-                                    color: rgba(0x0000004d).into(),
-                                    offset: point(px(0.0), px(8.0)),
-                                    blur_radius: px(32.0),
-                                    spread_radius: px(0.0),
-                                    inset: false,
-                                }])
-                                .child(list_content),
-                        ),
-                );
+            root = root.child(self.render_downloads_panel(lang, &theme, cx));
         }
 
         // 4. Bottom-Edge Update Notification Pill (placed cleanly at bottom, adapted to all 3 themes)

@@ -31,6 +31,7 @@ const SINGLE_FETCH_TIMEOUT: Duration = Duration::from_secs(45);
 const PLAYLIST_FETCH_TIMEOUT: Duration = Duration::from_secs(90);
 const YTDLP_AUTO_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
+/// Lifecycle state of an individual download entry in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadState {
     Fetching,
@@ -55,6 +56,7 @@ impl DownloadState {
     }
 }
 
+/// UI-facing snapshot of a queued, active, or completed download row.
 #[derive(Debug, Clone)]
 pub struct DownloadItem {
     pub id: SharedString,
@@ -62,7 +64,6 @@ pub struct DownloadItem {
     pub title: String,
     pub channel: String,
     pub duration: u64,
-    pub thumbnail_url: String,
     pub thumbnail: Option<Arc<gpui::RenderImage>>,
     pub state: DownloadState,
     pub progress_percent: f32,
@@ -327,7 +328,6 @@ impl DownloadEngineHandle {
                                 title: t(lang).state_loading_details.to_string(),
                                 channel: String::new(),
                                 duration: 0,
-                                thumbnail_url: String::new(),
                                 thumbnail: None,
                                 state: DownloadState::Fetching,
                                 progress_percent: 0.0,
@@ -469,25 +469,35 @@ impl Drop for DownloadEngineHandle {
     }
 }
 
+fn ends_with_ignore_ascii_case(haystack: &str, suffix: &str) -> bool {
+    haystack.len() >= suffix.len()
+        && haystack.as_bytes()[haystack.len() - suffix.len()..]
+            .eq_ignore_ascii_case(suffix.as_bytes())
+}
+
+/// Validates with zero heap allocation that `url` uses HTTP(S) and targets an official YouTube host
+/// (`youtube.com`, `*.youtube.com`, `youtu.be`, or `*.youtu.be`), rejecting userinfo (`@`) spoofing.
 pub fn is_supported_youtube_url(url: &str) -> bool {
     let u = url.trim();
-    let Some(rest) = u
-        .strip_prefix("https://")
-        .or_else(|| u.strip_prefix("http://"))
-    else {
+    if u.bytes().any(|b| b.is_ascii_whitespace()) {
+        return false;
+    }
+    let rest = if u.len() >= 8 && u.as_bytes()[..8].eq_ignore_ascii_case(b"https://") {
+        &u[8..]
+    } else if u.len() >= 7 && u.as_bytes()[..7].eq_ignore_ascii_case(b"http://") {
+        &u[7..]
+    } else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or("");
-    let host = host_port
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    host == "youtube.com"
-        || host.ends_with(".youtube.com")
-        || host == "youtu.be"
-        || host.ends_with(".youtu.be")
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or("");
+    host.eq_ignore_ascii_case("youtube.com")
+        || ends_with_ignore_ascii_case(host, ".youtube.com")
+        || host.eq_ignore_ascii_case("youtu.be")
+        || ends_with_ignore_ascii_case(host, ".youtu.be")
 }
 
 async fn shutdown_all_controls(state: &Arc<Mutex<EngineState>>) {
@@ -862,7 +872,6 @@ async fn fetch_info_task(
         item.title = title;
         item.channel = channel;
         item.duration = duration;
-        item.thumbnail_url.clone_from(&thumbnail_url);
         item.state = DownloadState::Queued;
         let copy = item.clone();
         if !guard.queue.iter().any(|x| x == &dl_id) {
@@ -950,7 +959,6 @@ async fn handle_playlist_entries(
                 title,
                 channel: uploader,
                 duration,
-                thumbnail_url: thumb.clone(),
                 thumbnail: None,
                 state: DownloadState::Paused,
                 progress_percent: 0.0,
@@ -2054,9 +2062,13 @@ mod tests {
             "https://music.youtube.com/watch?v=dQw4w9WgXcQ"
         ));
         assert!(is_supported_youtube_url("https://youtu.be/dQw4w9WgXcQ"));
+        assert!(is_supported_youtube_url("HTTPS://YOUTU.BE/dQw4w9WgXcQ"));
         assert!(!is_supported_youtube_url("ftp://youtube.com/watch?v=1"));
         assert!(!is_supported_youtube_url("https://example.com"));
         assert!(!is_supported_youtube_url("https://evil.com/?q=youtube.com"));
+        assert!(!is_supported_youtube_url(
+            "https://evil.com@youtube.com/watch?v=1"
+        ));
         assert!(!is_supported_youtube_url(
             "https://notyoutube.com/watch?v=1"
         ));

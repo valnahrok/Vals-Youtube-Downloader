@@ -101,6 +101,15 @@
 
   "patchnotes": [
     {
+      "tag": "v1.1.5",
+      "name": "Val's YouTube Downloader v1.1.5",
+      "date": "2027-01-02",
+      "items": [
+        "Noch flüssigere Oberfläche: Geöffnete Optionen sparen jetzt zusätzliche Rechenzeit, und die Scrollleiste arbeitet noch präziser.",
+        "Strengere Link-Prüfung & weniger Speicherverbrauch: Eingefügte YouTube-Links werden noch zuverlässiger geprüft und Playlisten belegen weniger Arbeitsspeicher."
+      ]
+    },
+    {
       "tag": "v1.1.4",
       "name": "Val's YouTube Downloader v1.1.4",
       "date": "2027-01-02",
@@ -134,15 +143,6 @@
         "Updates komplett im Hintergrund: Nach deiner Bestätigung installiert sich eine neue Version völlig unsichtbar ohne extra Fenster und startet die App automatisch neu.",
         "Passendes Datumsformat: Die Daten bei den Neuerungen im Update-Tab werden auf Deutsch jetzt im gewohnten Format (TT.MM.JJJJ) angezeigt.",
         "Klarere Theme-Namen: Die Designs in den Optionen heißen jetzt kurz und übersichtlich Hell, Dunkel und Indigo."
-      ]
-    },
-    {
-      "tag": "v1.0.75",
-      "name": "Val's YouTube Downloader v1.0.75",
-      "date": "2027-01-01",
-      "items": [
-        "Spürbar flottere Update-Prüfung: Die Suche nach neuen Versionen arbeitet sparsamer und belastet das Netzwerk weniger.",
-        "Kein erneutes Aufpoppen: Wenn du den Hinweis auf ein Update schließt, bleibt er für diese Version auch wirklich ausgeblendet."
       ]
     }
   ]

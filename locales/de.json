@@ -105,13 +105,21 @@
 
   "patchnotes": [
     {
+      "tag": "v1.1.3",
+      "name": "Val's YouTube Downloader v1.1.3",
+      "date": "2027-01-02",
+      "items": [
+        "Verständlichere Update-Übersicht: Alle Neuerungen im Update-Tab sind ab sofort klar und ohne Fachbegriffe für den Alltag formuliert."
+      ]
+    },
+    {
       "tag": "v1.1.2",
       "name": "Val's YouTube Downloader v1.1.2",
       "date": "2027-01-01",
       "items": [
-        "Statische JSON-Sprachdateien: Alle deutschen und englischen UI-Texte sowie die letzten 5 Patchnotes werden jetzt direkt zur Compile-Zeit aus locales/de.json und locales/en.json generiert.",
-        "Schlankerer & schnellerer Updater: Lokaler patchnotes.json-Cache und Mehrfach-Release-Abfrage entfernt — direkte Prüfung auf das neueste Release mit Zero-Copy-Textdarstellung.",
-        "Komplettes Rust-Refactoring: Einheitlicher Engine-Kontext, schneller Ein-Durchlauf-Cleanup beim Massenabbruch, abgesicherte GitHub-Redirect-Prüfungen und allokationsfreie UI-Hot-Paths."
+        "Schnellere und zuverlässigere App: Viele Bereiche unter der Haube wurden aufgeräumt, damit Oberfläche und Downloads noch flüssiger laufen.",
+        "Schlankere Update-Prüfung: Die letzten 5 Änderungsübersichten sind jetzt direkt in der App hinterlegt und sofort ohne zusätzliche Dateien lesbar.",
+        "Schnelleres Aufräumen beim Abbrechen: Wenn mehrere Downloads gleichzeitig abgebrochen werden, werden unvollständige Dateien deutlich schneller entfernt."
       ]
     },
     {
@@ -119,9 +127,9 @@
       "name": "Val's YouTube Downloader v1.1.0",
       "date": "2027-01-01",
       "items": [
-        "Komplett unsichtbares Auto-Update (/VERYSILENT): Nach der Windows-UAC-Bestätigung läuft der Installer vollständig im Hintergrund ohne Fortschrittsfenster durch und startet die App automatisch neu.",
-        "Deutsches Datumsformat in den Patchnotes: Release-Daten im Update-Tab werden passend zur App-Sprache formatiert.",
-        "Aufgeräumte Theme-Namen: Die Themes in den Optionen heißen jetzt kurz und klar Hell, Dunkel und Indigo."
+        "Updates komplett im Hintergrund: Nach deiner Bestätigung installiert sich eine neue Version völlig unsichtbar ohne extra Fenster und startet die App automatisch neu.",
+        "Passendes Datumsformat: Die Daten bei den Neuerungen im Update-Tab werden auf Deutsch jetzt im gewohnten Format (TT.MM.JJJJ) angezeigt.",
+        "Klarere Theme-Namen: Die Designs in den Optionen heißen jetzt kurz und übersichtlich Hell, Dunkel und Indigo."
       ]
     },
     {
@@ -129,8 +137,8 @@
       "name": "Val's YouTube Downloader v1.0.75",
       "date": "2027-01-01",
       "items": [
-        "Verbesserte Performance & schlankerer Updater: Reduzierte GitHub-API-Anfragen, Zero-Copy-Rendering für Patchnotes und gemeinsame Theme-Button-Gradients.",
-        "Saubereres Update-Banner-Verhalten: Eine bereits geschlossene Update-Pill erscheint bei Hintergrund-Checks derselben Version nicht erneut."
+        "Spürbar flottere Update-Prüfung: Die Suche nach neuen Versionen arbeitet sparsamer und belastet das Netzwerk weniger.",
+        "Kein erneutes Aufpoppen: Wenn du den Hinweis auf ein Update schließt, bleibt er für diese Version auch wirklich ausgeblendet."
       ]
     },
     {
@@ -138,19 +146,8 @@
       "name": "Val's YouTube Downloader v1.0.7",
       "date": "2027-01-01",
       "items": [
-        "Neuer Update-Tab in den Optionen (links neben Info) mit manuellem „Nach Updates suchen“-Button und direktem Installations-Button bei neuen Versionen.",
-        "Aktuelle Release-Patchnotes direkt in den Optionen integriert und an die App-Sprache angepasst."
-      ]
-    },
-    {
-      "tag": "v1.0.6",
-      "name": "Val's YouTube Downloader v1.0.6",
-      "date": "2027-01-01",
-      "items": [
-        "Neue Versions-Pill in der Titlebar und nahtloser Übergang ohne Trennlinie in den Header.",
-        "Eingebauter Silent-Auto-Updater mit GitHub-Release-Prüfung, SHA-256-Verifizierung und automatischem Neustart.",
-        "Kompakte Update-Benachrichtigung am unteren Fensterrand passend zu allen Themes (Indigo, Dunkel & Hell) inkl. Release-Notes-Ansicht.",
-        "Versionierter Windows-Installer (VYTD_<version>_x64.exe) mit SHA256SUMS.txt sowie Sicherheits-Härtung des Updaters."
+        "Neuer Update-Bereich in den Optionen: Dort kannst du jederzeit selbst nach neuen Versionen suchen und Updates mit einem Klick starten.",
+        "Neuerungen direkt in der App: Die letzten Updates lassen sich ab sofort bequem und in deiner gewählten Sprache in den Optionen nachlesen."
       ]
     }
   ]

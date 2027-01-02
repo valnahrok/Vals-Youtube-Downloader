@@ -101,6 +101,14 @@
 
   "patchnotes": [
     {
+      "tag": "v1.1.4",
+      "name": "Val's YouTube Downloader v1.1.4",
+      "date": "2027-01-02",
+      "items": [
+        "Fortschrittsbalken beim App-Update: Nach dem Klick auf Aktualisieren werden die Buttons ausgeblendet und ein übersichtlicher Ladebalken mit Prozentanzeige zeigt den Fortschritt direkt an."
+      ]
+    },
+    {
       "tag": "v1.1.3",
       "name": "Val's YouTube Downloader v1.1.3",
       "date": "2027-01-02",
@@ -135,15 +143,6 @@
       "items": [
         "Spürbar flottere Update-Prüfung: Die Suche nach neuen Versionen arbeitet sparsamer und belastet das Netzwerk weniger.",
         "Kein erneutes Aufpoppen: Wenn du den Hinweis auf ein Update schließt, bleibt er für diese Version auch wirklich ausgeblendet."
-      ]
-    },
-    {
-      "tag": "v1.0.7",
-      "name": "Val's YouTube Downloader v1.0.7",
-      "date": "2027-01-01",
-      "items": [
-        "Neuer Update-Bereich in den Optionen: Dort kannst du jederzeit selbst nach neuen Versionen suchen und Updates mit einem Klick starten.",
-        "Neuerungen direkt in der App: Die letzten Updates lassen sich ab sofort bequem und in deiner gewählten Sprache in den Optionen nachlesen."
       ]
     }
   ]

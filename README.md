@@ -13,6 +13,7 @@
     <img src="https://img.shields.io/badge/Rust-2024-f97316?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
     <img src="https://img.shields.io/badge/UI-GPUI%200.3-00f2fe?style=for-the-badge" alt="GPUI" />
     <img src="https://img.shields.io/badge/Platform-Windows%2064--bit-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 64-bit" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10b981?style=for-the-badge" alt="MIT License" /></a>
   </p>
 
   <br />
@@ -86,6 +87,14 @@ Powered by great open-source tools:
 - [FFmpeg](https://ffmpeg.org/)
 - [Deno](https://deno.com/)
 - [GPUI](https://www.gpui.rs/) & [lofty-rs](https://github.com/Serial-ATA/lofty-rs)
+
+---
+
+## 📄 License
+
+This project is licensed under the **[MIT License](LICENSE)** — see the [LICENSE](LICENSE) file for details.
+
+> Third-party tools (`yt-dlp`, `FFmpeg`, and `Deno`) are not bundled with this repository; they are downloaded separately at runtime and remain subject to their respective open-source licenses.
 
 ---
 

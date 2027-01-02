@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, BoxShadow, Context, FontWeight, MouseButton, ScrollHandle, div, point, prelude::*,
-    px, rgba, svg,
+    AnyElement, BoxShadow, Context, FontWeight, MouseButton, ScrollHandle, div, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative, rgba, svg,
 };
 
 use crate::app_updater::{
@@ -28,6 +28,7 @@ pub struct AppUpdateState {
     pub banner_dismissed: bool,
     pub notes_open: bool,
     pub downloading: bool,
+    pub download_progress: f32,
     pub error: Option<String>,
     pub check_state: AppUpdateCheckState,
     pub notes_scroll_handle: ScrollHandle,
@@ -40,6 +41,7 @@ impl AppUpdateState {
             banner_dismissed: false,
             notes_open: false,
             downloading: false,
+            download_progress: 0.0,
             error: None,
             check_state: AppUpdateCheckState::Idle,
             notes_scroll_handle: ScrollHandle::new(),
@@ -116,9 +118,52 @@ fn render_markdown_note_line(
         .into_any_element()
 }
 
+/// Compact or full-width horizontal download progress bar shared by the bottom update pill,
+/// the Release Notes modal, and the Options Update tab.
+pub fn render_update_progress_bar(progress: f32, theme: &Theme, compact: bool) -> impl IntoElement {
+    let clamped = progress.clamp(0.0, 1.0);
+    // Keep a small visible lead sliver as soon as the download starts for immediate visual feedback
+    let fill_frac = clamped.max(0.04);
+    let pct_display = (clamped * 100.0).round() as u32;
+    let bar_h = if compact { px(6.0) } else { px(7.0) };
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .when(compact, |d| d.w(px(170.0)).flex_shrink_0())
+        .when(!compact, Styled::w_full)
+        .child(
+            div()
+                .flex_1()
+                .h(bar_h)
+                .rounded(px(999.0))
+                .bg(theme.track_bg)
+                .border_1()
+                .border_color(theme.border_glass)
+                .overflow_hidden()
+                .child(div().h_full().w(relative(fill_frac)).rounded(px(999.0)).bg(
+                    linear_gradient(
+                        90.0,
+                        linear_color_stop(theme.primary_purple, 0.0),
+                        linear_color_stop(theme.accent_cyan, 1.0),
+                    ),
+                )),
+        )
+        .child(
+            div()
+                .min_w(px(34.0))
+                .flex()
+                .justify_end()
+                .text_size(if compact { px(11.0) } else { px(12.0) })
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.accent_cyan)
+                .child(format!("{pct_display}%")),
+        )
+}
+
 fn update_pill_subtitle(
     error: Option<&str>,
-    downloading: bool,
     release_notes: &str,
     size_label: Option<&str>,
     lang: Language,
@@ -126,9 +171,6 @@ fn update_pill_subtitle(
     let s = t(lang);
     if let Some(err) = error {
         return err.to_string();
-    }
-    if downloading {
-        return s.updater_downloading_short.to_string();
     }
     if let Some(line) = release_notes_preview(release_notes, lang) {
         return match size_label {
@@ -156,13 +198,8 @@ pub fn render_update_pill(
     let error = state.error.as_deref();
     let size_label = format_bytes_mb(info.installer_size);
     let version_text = tr_app_update_available(lang, &info.version);
-    let sub_text = update_pill_subtitle(
-        error,
-        downloading,
-        &info.release_notes,
-        size_label.as_deref(),
-        lang,
-    );
+    let sub_text = (!downloading)
+        .then(|| update_pill_subtitle(error, &info.release_notes, size_label.as_deref(), lang));
 
     let mut pill_bg = theme.bg_card_solid;
     pill_bg.a = 0.98;
@@ -235,7 +272,7 @@ pub fn render_update_pill(
                                 .text_color(accent),
                         ),
                 )
-                // Version title + single-line preview / status
+                // Version title (+ single-line preview when idle; hidden during download for clarity)
                 .child(
                     div()
                         .id("update-pill-open-notes")
@@ -256,20 +293,25 @@ pub fn render_update_pill(
                                 .truncate()
                                 .child(version_text),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(if error.is_some() {
-                                    theme.status_error
-                                } else {
-                                    text_muted
-                                })
-                                .truncate()
-                                .child(sub_text),
-                        ),
+                        .when_some(sub_text, |col, text| {
+                            col.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(if error.is_some() {
+                                        theme.status_error
+                                    } else {
+                                        text_muted
+                                    })
+                                    .truncate()
+                                    .child(text),
+                            )
+                        }),
                 )
-                // Right action buttons: Release Notes + Update + Dismiss X
-                .child(
+                // Right area: live progress bar while downloading, or action buttons when idle
+                .child(if downloading {
+                    render_update_progress_bar(state.download_progress, theme, true)
+                        .into_any_element()
+                } else {
                     div()
                         .flex_shrink_0()
                         .flex()
@@ -304,19 +346,12 @@ pub fn render_update_pill(
                                 .bg(btn_primary_bg)
                                 .border_1()
                                 .border_color(btn_primary_border)
-                                .opacity(if downloading { 0.65 } else { 1.0 })
-                                .when(!downloading, |d| {
-                                    d.hover(move |s| {
-                                        s.bg(btn_primary_hover_bg).border_color(accent)
-                                    })
-                                    .active(|s| s.opacity(0.85))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.start_update_install(cx);
-                                        },
-                                    ))
-                                })
+                                .hover(move |s| s.bg(btn_primary_hover_bg).border_color(accent))
+                                .active(|s| s.opacity(0.85))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_update_install(cx);
+                                }))
                                 .flex()
                                 .items_center()
                                 .gap(px(5.0))
@@ -329,39 +364,34 @@ pub fn render_update_pill(
                                         .size(px(12.0))
                                         .text_color(accent),
                                 )
-                                .child(if downloading {
-                                    s.updater_loading_btn
-                                } else {
-                                    s.common_update
-                                }),
+                                .child(s.common_update),
                         )
-                        .when(!downloading, |d| {
-                            d.child(
-                                div()
-                                    .id("update-pill-dismiss-btn")
-                                    .group("grp-update-dismiss")
-                                    .size(px(24.0))
-                                    .rounded(px(6.0))
-                                    .hover(move |s| s.bg(surface_subtle))
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.dismiss_update_banner(cx);
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("icons/xmark.svg")
-                                            .size(px(12.0))
-                                            .text_color(text_muted)
-                                            .group_hover("grp-update-dismiss", move |s| {
-                                                s.text_color(text_main)
-                                            }),
-                                    ),
-                            )
-                        }),
-                ),
+                        .child(
+                            div()
+                                .id("update-pill-dismiss-btn")
+                                .group("grp-update-dismiss")
+                                .size(px(24.0))
+                                .rounded(px(6.0))
+                                .hover(move |s| s.bg(surface_subtle))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dismiss_update_banner(cx);
+                                }))
+                                .child(
+                                    svg()
+                                        .path("icons/xmark.svg")
+                                        .size(px(12.0))
+                                        .text_color(text_muted)
+                                        .group_hover("grp-update-dismiss", move |s| {
+                                            s.text_color(text_main)
+                                        }),
+                                ),
+                        )
+                        .into_any_element()
+                }),
         )
 }
 
@@ -578,7 +608,7 @@ pub fn render_update_notes_modal(
                                 }),
                         ),
                 )
-                // Error or Downloading Status
+                // Error Banner
                 .when_some(state.error.clone(), |d, err| {
                     d.child(
                         div()
@@ -593,22 +623,18 @@ pub fn render_update_notes_modal(
                             .child(err),
                     )
                 })
-                .when(downloading, |d| {
-                    d.child(
-                        div()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(8.0))
-                            .bg(accent.opacity(0.12))
-                            .border_1()
-                            .border_color(accent.opacity(0.45))
-                            .text_size(px(12.0))
-                            .text_color(accent)
-                            .child(s.updater_downloading_long),
-                    )
-                })
-                // Footer Buttons
-                .child(
+                // Footer: live progress bar while downloading, or Later / Install buttons when idle
+                .child(if downloading {
+                    div()
+                        .w_full()
+                        .pt(px(6.0))
+                        .child(render_update_progress_bar(
+                            state.download_progress,
+                            theme,
+                            false,
+                        ))
+                        .into_any_element()
+                } else {
                     div()
                         .w_full()
                         .pt(px(2.0))
@@ -625,15 +651,12 @@ pub fn render_update_notes_modal(
                                 .bg(surface_subtle)
                                 .border_1()
                                 .border_color(border_glass)
-                                .opacity(if downloading { 0.5 } else { 1.0 })
-                                .when(!downloading, |b| {
-                                    b.hover(move |s| s.bg(card_hover).border_color(text_muted))
-                                        .active(|s| s.opacity(0.85))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_update_notes_modal(cx);
-                                        }))
-                                })
+                                .hover(move |s| s.bg(card_hover).border_color(text_muted))
+                                .active(|s| s.opacity(0.85))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_update_notes_modal(cx);
+                                }))
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_main)
@@ -648,19 +671,12 @@ pub fn render_update_notes_modal(
                                 .bg(btn_primary_bg)
                                 .border_1()
                                 .border_color(btn_primary_border)
-                                .opacity(if downloading { 0.65 } else { 1.0 })
-                                .when(!downloading, |b| {
-                                    b.hover(move |s| {
-                                        s.bg(btn_primary_hover_bg).border_color(accent)
-                                    })
-                                    .active(|s| s.opacity(0.85))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.start_update_install(cx);
-                                        },
-                                    ))
-                                })
+                                .hover(move |s| s.bg(btn_primary_hover_bg).border_color(accent))
+                                .active(|s| s.opacity(0.85))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start_update_install(cx);
+                                }))
                                 .flex()
                                 .items_center()
                                 .gap(px(6.0))
@@ -673,12 +689,9 @@ pub fn render_update_notes_modal(
                                         .size(px(13.0))
                                         .text_color(accent),
                                 )
-                                .child(if downloading {
-                                    s.updater_installing_btn
-                                } else {
-                                    s.updater_install_btn
-                                }),
-                        ),
-                ),
+                                .child(s.updater_install_btn),
+                        )
+                        .into_any_element()
+                }),
         )
 }

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use futures_util::StreamExt;
@@ -21,6 +21,7 @@ const MAX_CHECKSUMS_BYTES: usize = 64 * 1024;
 const MAX_INSTALLER_BYTES: u64 = 128 * 1024 * 1024;
 const MIN_INSTALLER_BYTES: u64 = 1024;
 const IO_BUF_CAPACITY: usize = 64 * 1024;
+const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(50);
 const TEMP_DIR_PREFIX: &str = "vytd-update-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,14 +464,21 @@ async fn fetch_expected_sha256(client: &Client, cs_url: &str, asset_name: &str) 
 }
 
 /// Downloads the installer to a dedicated temporary directory, verifies the Windows PE header,
-/// enforces the size cap, and verifies the SHA-256 digest whenever `SHA256SUMS.txt` is published.
-pub async fn download_and_verify_installer(
+/// enforces the size cap, verifies the SHA-256 digest whenever `SHA256SUMS.txt` is published,
+/// and reports throttled download progress (`0.0..=1.0`) via `on_progress`.
+pub async fn download_and_verify_installer<F>(
     client: &Client,
     info: &UpdateReleaseInfo,
-) -> Result<PathBuf> {
+    mut on_progress: F,
+) -> Result<PathBuf>
+where
+    F: FnMut(f32),
+{
     if !is_trusted_github_download_url(&info.installer_url) {
         return Err(anyhow!("Untrusted installer download URL"));
     }
+
+    on_progress(0.0);
 
     let expected_sha256 = match info.checksums_url.as_deref() {
         Some(cs_url) => Some(fetch_expected_sha256(client, cs_url, &info.installer_name).await?),
@@ -513,6 +521,12 @@ pub async fn download_and_verify_installer(
         }
     }
 
+    let total_expected = resp
+        .content_length()
+        .or_else(|| (info.installer_size > 0).then_some(info.installer_size))
+        .unwrap_or(8_000_000)
+        .max(1);
+
     let file = tokio::fs::File::create(&installer_path).await?;
     let mut writer = BufWriter::with_capacity(IO_BUF_CAPACITY, file);
     let mut hasher = Sha256::new();
@@ -520,6 +534,7 @@ pub async fn download_and_verify_installer(
     let mut total_written: u64 = 0;
     let mut magic = [0u8; 2];
     let mut magic_filled = 0usize;
+    let mut last_emit: Option<Instant> = None;
 
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
@@ -535,6 +550,12 @@ pub async fn download_and_verify_installer(
         }
         hasher.update(&chunk);
         writer.write_all(&chunk).await?;
+
+        if last_emit.is_none_or(|t| t.elapsed() >= PROGRESS_EMIT_INTERVAL) {
+            let frac = ((total_written as f32 / total_expected as f32) * 0.95).clamp(0.0, 0.95);
+            on_progress(frac);
+            last_emit = Some(Instant::now());
+        }
     }
     writer.flush().await?;
     drop(writer);
@@ -554,6 +575,7 @@ pub async fn download_and_verify_installer(
         return Err(anyhow!("SHA-256 checksum mismatch"));
     }
 
+    on_progress(1.0);
     dir_guard.disarm();
     Ok(installer_path)
 }

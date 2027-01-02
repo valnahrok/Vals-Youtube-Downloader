@@ -435,6 +435,10 @@ impl ValsDownloaderApp {
 
                 false
             }
+            ManagerEvent::AppUpdateProgress(pct) => {
+                self.app_update.download_progress = pct.clamp(0.0, 1.0);
+                true
+            }
             ManagerEvent::AppUpdateReady(installer_path) => {
                 if launch_silent_installer(&installer_path).is_ok() {
                     self.shutdown_and_save(cx);
@@ -450,6 +454,7 @@ impl ValsDownloaderApp {
                             .detach();
                     }
                     self.app_update.downloading = false;
+                    self.app_update.download_progress = 0.0;
                     self.app_update.error =
                         Some(t(self.settings.language).updater_uac_cancelled.to_string());
                     true
@@ -457,6 +462,7 @@ impl ValsDownloaderApp {
             }
             ManagerEvent::AppUpdateFailed(err) => {
                 self.app_update.downloading = false;
+                self.app_update.download_progress = 0.0;
                 self.app_update.error = Some(tr_app_update_failed(self.settings.language, &err));
                 true
             }
@@ -919,6 +925,7 @@ impl ValsDownloaderApp {
             return;
         };
         self.app_update.downloading = true;
+        self.app_update.download_progress = 0.0;
         self.app_update.error = None;
         self.engine.send(ManagerCommand::DownloadAppUpdate(info));
         cx.notify();

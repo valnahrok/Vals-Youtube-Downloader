@@ -15,7 +15,7 @@ use crate::platform::open_url;
 use crate::settings::{AppSettings, AudioFormat, Language, ThemeMode};
 use crate::theme::Theme;
 use crate::ui::app_view::ValsDownloaderApp;
-use crate::ui::update_view::{AppUpdateCheckState, AppUpdateState};
+use crate::ui::update_view::{AppUpdateCheckState, AppUpdateState, render_update_progress_bar};
 use crate::updater::{YtdlpStatus, YtdlpUpdateState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1025,10 +1025,7 @@ fn app_update_status_banner(
         return Some((err.clone(), theme.status_error));
     }
     if app_update.downloading {
-        return Some((
-            t(lang).updater_downloading_long.to_string(),
-            theme.accent_cyan,
-        ));
+        return None;
     }
     match &app_update.check_state {
         AppUpdateCheckState::Checking => {
@@ -1062,7 +1059,7 @@ fn render_app_update_tab(
     theme: &Theme,
     cx: &Context<ValsDownloaderApp>,
 ) -> impl IntoElement {
-    let busy = app_update.downloading || app_update.check_state == AppUpdateCheckState::Checking;
+    let checking = app_update.check_state == AppUpdateCheckState::Checking;
     let accent_cyan = theme.accent_cyan;
     let status_done = theme.status_done;
     let border_glass = theme.border_glass;
@@ -1147,7 +1144,17 @@ fn render_app_update_tab(
                         .child(t(lang).updater_tab_desc),
                 )
                 .child(div().w_full().h(px(1.0)).bg(border_glass))
-                .child(
+                .child(if app_update.downloading {
+                    div()
+                        .w_full()
+                        .py(px(6.0))
+                        .child(render_update_progress_bar(
+                            app_update.download_progress,
+                            theme,
+                            false,
+                        ))
+                        .into_any_element()
+                } else {
                     div()
                         .flex()
                         .items_center()
@@ -1161,11 +1168,11 @@ fn render_app_update_tab(
                                 .bg(surface_subtle)
                                 .border_1()
                                 .border_color(border_glass)
-                                .opacity(if busy { 0.5 } else { 1.0 })
+                                .opacity(if checking { 0.5 } else { 1.0 })
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(text_main)
-                                .when(!busy, |d| {
+                                .when(!checking, |d| {
                                     d.cursor_pointer()
                                         .hover(move |s| {
                                             s.bg(check_hover_bg).border_color(text_muted)
@@ -1187,14 +1194,14 @@ fn render_app_update_tab(
                                     .bg(install_bg)
                                     .border_1()
                                     .border_color(status_done.opacity(0.70))
-                                    .opacity(if busy { 0.5 } else { 1.0 })
+                                    .opacity(if checking { 0.5 } else { 1.0 })
                                     .flex()
                                     .items_center()
                                     .gap(px(6.0))
                                     .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(status_done)
-                                    .when(!busy, |d| {
+                                    .when(!checking, |d| {
                                         d.cursor_pointer()
                                             .hover(move |s| {
                                                 s.bg(install_hover_bg).border_color(status_done)
@@ -1210,14 +1217,11 @@ fn render_app_update_tab(
                                             .size(px(13.0))
                                             .text_color(status_done),
                                     )
-                                    .child(if app_update.downloading {
-                                        t(lang).updater_installing_btn
-                                    } else {
-                                        t(lang).updater_install_btn
-                                    }),
+                                    .child(t(lang).updater_install_btn),
                             )
-                        }),
-                )
+                        })
+                        .into_any_element()
+                })
                 .when_some(status_banner, |d, (msg, tone)| {
                     d.child(
                         div()

@@ -130,6 +130,7 @@ pub enum ManagerEvent {
         manual: bool,
         error: Option<String>,
     },
+    AppUpdateProgress(f32),
     AppUpdateReady(PathBuf),
     AppUpdateFailed(String),
     Toast(&'static str),
@@ -405,7 +406,12 @@ impl DownloadEngineHandle {
                         let cl = ctx.client.clone();
                         let tx = ctx.event_tx.clone();
                         tokio::spawn(async move {
-                            match download_and_verify_installer(&cl, &info).await {
+                            let progress_tx = tx.clone();
+                            match download_and_verify_installer(&cl, &info, move |pct| {
+                                let _ = progress_tx.send(ManagerEvent::AppUpdateProgress(pct));
+                            })
+                            .await
+                            {
                                 Ok(path) => {
                                     let _ = tx.send(ManagerEvent::AppUpdateReady(path));
                                 }
